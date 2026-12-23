@@ -49,13 +49,32 @@ if (bundle) {
 for (const name of [...shared, ...common]) {
   const source = await read(shared.includes(name) ? join(plugin,'assets') : external, name+'.js');
   const script = name === 'drs-targets' ? section(source,'const drsTargetsKey','function makeDrsDoseControl(').trimEnd()+'\n' : source;
-  const expected = name === 'library' ? script.replace(section(script,'function showPhoto(','function download('),'') : script;
+  const expected = name === 'library' ? script.replace(section(script,'async function photo(','function download('),'') : script;
   assert.equal(await wifiScript(name),expected);
   const code = name === 'brew' ? section(script,'const onScale', 'if (onScale) {\n  transport = wifiTransport') : script;
   await emit(name, name === 'library' ? code.replace("['hoffmann.webp', 'kasuya.webp', 'howell.webp'];",
     "['hoffmann.webp', 'kasuya.webp', 'howell.webp'].map(file => typeof demoPhotos === 'undefined' ? null : demoPhotos[file]);") : code);
 }
-await emit('simulator',await read(external,'simulator.js'));
+const simulator = await read(external,'simulator.js');
+await emit('simulator',simulator);
+const recipes = await read(join(plugin,'assets'),'recipes.js');
+const presets = section(recipes, 'const drsRecipePresets', 'function drsRecipeNotes');
+const readJson = async (file, prefix) => {
+  const source = (await read(external,file)).trim();
+  assert(source.startsWith(prefix) && source.endsWith(';'));
+  return JSON.parse(source.slice(prefix.length,-1));
+};
+const collection = await readJson('collection.js','const brewCollection = ');
+const guides = await readJson('pour-overs.js','const brewerGuides = ');
+const additions = ['Kurasu Wave','Switch Hybrid','Chemex 3-Cup'].map(name => {
+  const {dose_dg,steps} = [...collection.pour_over,...guides].find(e => e.document.recipe.name === name).document.recipe;
+  return JSON.stringify({name,dose_dg,steps});
+});
+const pace = section(recipes,'function drsRecipeStepPace','const drsCoverIcons');
+const valve = section(await read(external,'motion.js'),'function valveTime','function stepPreview');
+const pour = section(simulator,'function simulatedPour','function simulatorReplay');
+await emit('scale-recipes',presets + 'export const scaleRecipes = [...drsRecipePresets,\n  ' + additions.join(',\n  ') +
+  '\n];\n\n' + pace + valve + 'export ' + pour.trimEnd() + '\n');
 await emit('wifi-settings',section(await read(wifiScripts,'controls.js'),'function saveScaleSetting(')
   .replaceAll('on the scale','in the simulator').replaceAll('on scale.','in simulator.'));
 await emit('ble-settings',section(await read(external,'bluetooth.js'),'function saveScaleSetting('));
@@ -67,11 +86,8 @@ for (const [type,root] of [['wifi',wifi], ['ble',external]]) {
   let collection = await read(radio ? root : wifiScripts,'collection.js');
   let css = (await read(root,'brew.css')) + (await read(root,'motion.css'));
   if (radio) {
-    const guides = (await read(root,'pour-overs.js')).trim();
     const prefix = 'const brewerGuides = ';
-    assert(guides.startsWith(prefix) && guides.endsWith(';'));
-    const entries = JSON.parse(guides.slice(prefix.length,-1));
-    collection += '\n' + prefix + '[\n' + entries.map(entry => JSON.stringify(entry)).join(',\n') + '\n];\n';
+    collection += '\n' + prefix + '[\n' + guides.map(entry => JSON.stringify(entry)).join(',\n') + '\n];\n';
     const images = ['hoffmann.webp','kasuya.webp','howell.webp',
       ...Array.from(collection.matchAll(/"file":\s*"([a-z0-9-]+\.webp)"/g), match => match[1])];
     assert.equal(new Set(images).size,57);

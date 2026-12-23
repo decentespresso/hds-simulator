@@ -1,4 +1,5 @@
 import { integrationRows } from "./integrations.mjs";
+import { scaleRows } from "./scale-menu.mjs";
 
 export const menuIds = Object.freeze(["main", "scale", "connections", "drs", "display", "power", "grinder", "info"]);
 export const menuRowsPerPage = 4;
@@ -58,6 +59,7 @@ export function driftLabel(value) {
 
 export function menuRows(state) {
   const id = isMenu(state.screen) ? state.screen : state.menu.id;
+  if (state.scale && id === "drs") return scaleRows(state);
   if (id === "drs" || id === "grinder") return integrationRows(state);
   return menuDefinitions[id].map((item) => {
     if (item.kind === "toggle") return `${item.title} ${state.settings[item.setting] ? "x" : "o"}`;

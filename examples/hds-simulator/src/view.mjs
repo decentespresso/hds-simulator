@@ -2,6 +2,7 @@ import { setIcon } from './icons.mjs';
 import { menuIds } from './menus.mjs';
 import { demoFirmware } from './integrations.mjs';
 import { updateNumberButtons } from './number-controls.mjs';
+import { presentScale } from './scale-view.mjs';
 
 const element = id => document.getElementById(id);
 const timecode = milliseconds => {
@@ -52,7 +53,6 @@ export function presentState(state) {
   element('net-weight').value = `${state.weight.toFixed(1)} g`;
   inputValue('weight', state.controls.grossWeight.toFixed(1));
   inputValue('pour-rate', state.controls.pourRate);
-  updateNumberButtons();
   element('pour-label').textContent = state.controls.pouring ? 'Stop pouring' : 'Start pouring';
   element('pour').classList.toggle('active', state.controls.pouring);
   element('tare').disabled = state.screen !== 'weighing';
@@ -92,6 +92,8 @@ export function presentState(state) {
   ) :
     menuIds.includes(state.screen) ? `HDS ${category} menu, ${selected}` : `HDS ${state.screen}, ${state.weight.toFixed(1)} grams`;
   element('oled').setAttribute('aria-label', oledLabel);
+  if (state.scale) presentScale(state);
+  updateNumberButtons();
 }
 
 export function enableControls(metadata) {
@@ -101,9 +103,11 @@ export function enableControls(metadata) {
 }
 
 export function setView(mode) {
-  const detail = mode === 'detail';
-  element('scale-window').classList.toggle('detail', detail);
-  for (const [id, selected] of [['view-detail', detail], ['view-full', !detail]]) {
+  element('scale-window').classList.toggle('detail', mode === 'detail');
+  element('scale-window').classList.toggle('oled-only', mode === 'oled');
+  for (const id of ['view-detail', 'view-full', 'view-oled']) {
+    if (!element(id)) continue;
+    const selected = id === 'view-' + mode;
     element(id).classList.toggle('selected', selected);
     element(id).setAttribute('aria-pressed', String(selected));
   }

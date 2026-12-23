@@ -1,7 +1,9 @@
-import { defaults, driftValues, validateSettings } from "./storage.mjs";
+import { driftValues, validateSettings } from "./storage.mjs";
 import { activateIntegration, demoFirmware, editGrinder } from "./integrations.mjs";
 import { backToMain, driftLabel, infoScreens, isMenu, menuRows, menuRowsPerPage, navigateMenu, openMenu, selectedMenuItem } from "./menus.mjs";
 import { consumeHeldButtons, DOUBLE_CLICK_MS, heldButtons, initialButtons, nextButtonDeadline, pressButton, releaseButton, takeDueButtons } from "./buttons.mjs";
+import { clearBrew, followRecipe, idle, scaleReadout, tare, updateBrew } from "./scale-brew.mjs";
+import { scaleButton, scaleMenu, startScale } from "./scale-menu.mjs";
 
 export { defaults, readSettings, saveSettings } from "./storage.mjs";
 export { menuRows } from "./menus.mjs";
@@ -11,10 +13,11 @@ const emptyPrompt = (session = 0, cancelled = false, generation = 0) =>
 const validNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const boundedWeight = (value) => Math.max(-10000, Math.min(10000, value));
 
-export function createState(settings = defaults) {
-  const saved = validateSettings(settings);
+export function createState(settings, standalone = false) {
+  const saved = validateSettings(settings, standalone);
   return {
-    now: 0, screen: "boot", transition: { at: 1000, kind: "boot" }, setupBoot: false, buttonFeedback: "firmware",
+    now: 0, screen: "boot", transition: { at: 1000, kind: "boot" }, setupBoot: false,
+    ...(standalone ? { scale: idle } : {}), buttonFeedback: standalone ? "lines" : "firmware",
     settings: saved, menu: { id: "main", selected: 0 }, buttons: initialButtons(), chordAt: null,
     grossWeight: 0, tareOffset: 0, pourRate: 3, pouring: false, timerMs: 0, timerRunning: false,
     icons: { bleEnabled: true, bleConnected: false, wifiEnabled: saved.wifiOnBoot, wifiConnected: false,
@@ -41,7 +44,7 @@ function feedback(state, text, text2 = "", duration = 1000) {
 }
 
 function restart(state, setup = false, settings = state.settings) {
-  const fresh = createState(settings);
+  const fresh = createState(settings, !!state.scale);
   return { ...fresh, now: state.now, setupBoot: setup, buttonFeedback: state.buttonFeedback,
     transition: { at: state.now + 1000, kind: "boot" },
     grossWeight: state.grossWeight, pourRate: state.pourRate, icons: { ...fresh.icons,
@@ -63,6 +66,7 @@ function activate(state) {
     return state.menu.selected ? activateIntegration(state, feedback) : back(state);
   }
   const item = selectedMenuItem(state);
+  if (state.scale && item.id === "drs") return scaleMenu(state, "quick", 0, { parent: state.menu });
   if (item.kind === "menu") return openMenu(state, item.id);
   if (item.kind === "back") return back(state);
   if (item.kind === "exit") return beginExit(state);
@@ -92,6 +96,7 @@ function activate(state) {
 }
 
 function timerCycle(state) {
+  if (standaloneDrs(state)) return scaleButton(state, { type: "tap", name: "square" });
   if (state.timerRunning) return { ...state, timerRunning: false, lastActivityAt: state.now };
   return Math.floor(state.timerMs / 1000) > 0 ? { ...state, timerMs: 0, lastActivityAt: state.now } :
     { ...state, timerRunning: true, lastActivityAt: state.now };
@@ -103,24 +108,41 @@ function scaleTap(state, count) {
   if (state.screen !== "weighing" || buttonActive || state.now < state.shutdownUntil ||
       state.now - state.menuExitedAt <= 1000) return state;
   if (count === 3 && state.settings.tapTimer) return timerCycle(state);
+  if (count === 2 && state.settings.tapTare && standaloneDrs(state)) return tare(state);
   if (count === 2 && state.settings.tapTare && !state.timerRunning) return { ...state,
     tareOffset: state.grossWeight, tareUntil: state.now + 500, lastActivityAt: state.now };
   return state;
 }
 
 function wake(state) {
-  return consumeHeldButtons({ ...state, screen: "weighing", transition: null, lastActivityAt: state.now,
+  const awake = consumeHeldButtons({ ...state, screen: "weighing", transition: null, lastActivityAt: state.now,
     icons: { ...state.icons, bleEnabled: true, wifiEnabled: state.settings.wifiOnBoot },
     info: { ...state.info, wifiMode: state.settings.wifiOnBoot ? "AP" : "Idle" } });
+  return standaloneDrs(awake) ? startScale(awake) : awake;
 }
 
 function powerOff(state) {
+  if (state.scale) state = clearBrew(state);
   return consumeHeldButtons({ ...state, screen: "off", transition: state.icons.usbPresent ? { at: state.now + 1000, kind: "charging" } : null,
     pouring: false, shutdownUntil: 0, prompt: emptyPrompt(state.prompt.session), icons: { ...state.icons, bleConnected: false } });
 }
 
+function standaloneDrs(state) {
+  return state.scale && state.settings.integration === "drs";
+}
+
 function applyButton(state, action) {
   if (!action || action.consumed || state.transition && !["boot", "setup"].includes(state.transition.kind)) return state;
+  if (state.scale && state.screen === "drs") return scaleButton(state, action);
+  if (standaloneDrs(state) && state.screen === "weighing") {
+    if (state.now < state.shutdownUntil) {
+      return action.type === "tap" && action.name === "square" ? powerOff(state) : { ...state, shutdownUntil: 0 };
+    }
+    if (action.double && state.scale.phase === "idle") {
+      return state.icons.bleConnected ? { ...state, shutdownUntil: state.now + 3000 } : powerOff(state);
+    }
+    return scaleButton(state, action);
+  }
   if (action.type === "chord") return openMenu(wake(state), "main");
   if (["boot", "setup"].includes(state.screen)) return state;
   if (infoScreens.includes(state.screen)) {
@@ -184,20 +206,25 @@ function setWifi(state, event) {
 function control(state, event) {
   switch (event.type) {
     case "setButtonFeedback": return ["firmware", "icons", "lines", "xor"].includes(event.value) ? { ...state, buttonFeedback: event.value } : state;
-    case "setWeight": return validNumber(event.value) && Math.abs(event.value) <= 10000 ?
-      { ...state, grossWeight: event.value, lastActivityAt: state.now } : state;
+    case "setWeight": {
+      if (!validNumber(event.value) || Math.abs(event.value) > 10000 || state.scale?.following) return state;
+      return updateBrew(state, { ...state, grossWeight: event.value, lastActivityAt: state.now });
+    }
     case "setPourRate": return validNumber(event.value) && event.value >= 0 && event.value <= 1000 ? { ...state, pourRate: event.value } : state;
-    case "togglePour": return { ...state, pouring: !state.pouring, lastActivityAt: state.now };
+    case "togglePour": return state.scale?.following ? state : { ...state, pouring: !state.pouring, lastActivityAt: state.now };
+    case "followRecipe": return standaloneDrs(state) ? followRecipe(state) : state;
     case "timerCycle": return state.screen === "weighing" ? timerCycle(state) : state;
     case "scaleTap": return scaleTap(state, event.count);
-    case "tare": return state.screen === "weighing" ? { ...state, tareOffset: state.grossWeight, tareUntil: state.now + 500, lastActivityAt: state.now } : state;
+    case "tare": return state.screen !== "weighing" ? state : standaloneDrs(state) ? tare(state) :
+      { ...state, tareOffset: state.grossWeight, tareUntil: state.now + 500, lastActivityAt: state.now };
     case "setConnection": return connection(state, event.connected);
     case "setBle": return typeof event.enabled === "boolean" && event.enabled !== state.icons.bleEnabled ?
       { ...connection(state, false), icons: { ...state.icons, bleEnabled: event.enabled, bleConnected: false } } : state;
     case "setWifi": return setWifi(state, event);
     case "setUsb": {
       const present = typeof event.present === "boolean" ? event.present : state.icons.usbPresent;
-      return { ...state, chordAt: present ? state.chordAt : null, icons: { ...state.icons, usbPresent: present,
+      const standaloneChord = state.scale && ["drs", "weighing"].includes(state.screen);
+      return { ...state, chordAt: present || standaloneChord ? state.chordAt : null, icons: { ...state.icons, usbPresent: present,
         charging: present && (typeof event.charging === "boolean" ? event.charging : state.icons.charging) } };
     }
     case "setBattery": return validNumber(event.percent) ? { ...state,
@@ -206,9 +233,12 @@ function control(state, event) {
     case "setPrompt": return setPrompt(state, event.text);
     case "clearPrompt": return { ...state, prompt: emptyPrompt(state.prompt.session, state.prompt.cancelled, state.prompt.generation + 1), status: "" };
     case "restart": return restart(state, event.setup === true);
-    case "resetDefaults": return { ...restart(state, false, defaults), buttonFeedback: "firmware" };
+    case "resetDefaults": return { ...restart(state, false, null), buttonFeedback: state.scale ? "lines" : "firmware" };
     case "jump": {
+      if (state.scale?.busy) return state;
+      if (state.scale) state = clearBrew(state);
       const next = { ...state, buttons: initialButtons(), chordAt: null, transition: null, lastActivityAt: state.now };
+      if (state.scale && event.screen === "drs") return scaleMenu(next, "quick", 0, { parent: undefined });
       return event.screen === "boot" ? restart(state) : isMenu(event.screen) ? openMenu(next, event.screen) :
         event.screen === "weighing" ? { ...next, screen: "weighing", feedback: null, status: "" } : state;
     }
@@ -219,11 +249,13 @@ function control(state, event) {
 export function dispatch(state, event) {
   if (!event || typeof event !== "object") return state;
   if (event.type === "cancelButtons") return settle({ ...state, buttons: initialButtons(), chordAt: null });
-  if (event.type === "buttonCancel" && ["circle", "square"].includes(event.name)) return settle({ ...state,
-    buttons: { ...state.buttons, [event.name]: initialButtons()[event.name] }, chordAt: null });
+  if (event.type === "buttonCancel" && ["circle", "square"].includes(event.name)) {
+    if (state.scale && state.chordAt !== null) state = consumeHeldButtons(state);
+    return settle({ ...state, buttons: { ...state.buttons, [event.name]: initialButtons()[event.name] }, chordAt: null });
+  }
   if (event.type === "buttonDown") {
     const pressed = pressButton(state, event.name);
-    const confirmShutdown = pressed !== state && event.name === "square" && state.screen === "weighing" &&
+    const confirmShutdown = !standaloneDrs(state) && pressed !== state && event.name === "square" && state.screen === "weighing" &&
       state.icons.bleConnected && state.now < state.shutdownUntil && state.now - state.menuExitedAt > 1000;
     return settle(confirmShutdown ? powerOff(pressed) : pressed);
   }
@@ -236,8 +268,8 @@ export function dispatch(state, event) {
 
 function elapse(state, ms) {
   const pouring = state.pouring && state.pourRate > 0;
-  return { ...state, now: state.now + ms, grossWeight: boundedWeight(state.grossWeight + (pouring ? state.pourRate * ms / 1000 : 0)),
-    timerMs: state.timerMs + (state.timerRunning ? ms : 0), lastActivityAt: pouring || state.icons.bleConnected ? state.now + ms : state.lastActivityAt };
+  return updateBrew(state, { ...state, now: state.now + ms, grossWeight: boundedWeight(state.grossWeight + (pouring ? state.pourRate * ms / 1000 : 0)),
+    timerMs: state.timerMs + (state.timerRunning ? ms : 0), lastActivityAt: pouring || state.icons.bleConnected || state.timerRunning && state.scale ? state.now + ms : state.lastActivityAt });
 }
 
 function autoOffAt(state) {
@@ -250,6 +282,7 @@ function transition(state) {
   if (state.transition.kind === "boot") {
     const held = heldButtons(state);
     const setup = state.setupBoot || held.circle && held.square;
+    if (!setup && standaloneDrs(state)) return startScale(consumeHeldButtons(state));
     const next = consumeHeldButtons({ ...state, tareOffset: state.grossWeight, lastActivityAt: state.now });
     return { ...next, screen: setup ? "setup" : "weighing", transition: setup ? { at: state.now + 1000, kind: "setup" } : null };
   }
@@ -279,11 +312,13 @@ export function advance(state, ms) {
 export function snapshot(state) {
   const current = settle(state);
   const rows = menuRows(current);
+  const pageSize = current.scale && current.screen === "drs" ? rows.length : menuRowsPerPage;
   return { screen: current.screen, now: current.now, buttonFeedback: current.buttonFeedback,
+    ...(current.scale ? { scale: { ...current.scale }, drs: standaloneDrs(current) ? scaleReadout(current) : null } : {}),
     weight: current.grossWeight - current.tareOffset,
     timerMs: current.timerMs, timerRunning: current.timerRunning, settings: { ...current.settings },
-    menu: { ...current.menu, rows, page: Math.floor(current.menu.selected / menuRowsPerPage) + 1,
-      totalPages: Math.ceil(rows.length / menuRowsPerPage) },
+    menu: { ...current.menu, rows, page: Math.floor(current.menu.selected / pageSize) + 1,
+      totalPages: Math.ceil(rows.length / pageSize) },
     icons: { ...current.icons }, info: { ...current.info }, held: heldButtons(current), prompt: { ...current.prompt },
     feedback: current.feedback ? { ...current.feedback } : null, tareUntil: current.tareUntil,
     shutdownUntil: current.shutdownUntil, status: current.status,

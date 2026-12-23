@@ -1,11 +1,12 @@
 import { setCleanView, setView } from './view.mjs';
 import { bindNumberControl } from './number-controls.mjs';
+import { CHORD_MS } from './buttons.mjs';
 
 const byId = id => document.getElementById(id);
 
-export function bindControls({ send, setPlaying, isPlaying, advanceTime, buttons }) {
+export function bindControls({ send, getSnapshot, setPlaying, isPlaying, advanceTime, buttons }) {
   byId('control-form').addEventListener('submit', event => event.preventDefault());
-  bindNumberControl('weight', 'setWeight', send);
+  bindNumberControl('weight', 'setWeight', send, () => getSnapshot().scale?.busy);
   bindNumberControl('pour-rate', 'setPourRate', send);
   const commands = {
     tare: { type: 'tare' },
@@ -36,9 +37,61 @@ export function bindControls({ send, setPlaying, isPlaying, advanceTime, buttons
   byId('step').addEventListener('click', () => advanceTime(100));
   byId('view-detail').addEventListener('click', () => setView('detail'));
   byId('view-full').addEventListener('click', () => setView('full'));
+  if (getSnapshot().scale) {
+    const zoom = Object.assign(document.createElement('button'), { type: 'button', id: 'view-oled',
+      className: 'mode-button', textContent: 'OLED', title: 'Enlarge OLED' });
+    zoom.setAttribute('aria-pressed','false');
+    byId('view-detail').before(zoom);
+    zoom.onclick = () => setView('oled');
+  }
   byId('clean-view').addEventListener('click', () => setCleanView(true));
   byId('exit-clean').addEventListener('click', () => setCleanView(false));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') setCleanView(false); });
+  const skip = ms => {
+    const playing = isPlaying();
+    advanceTime(ms);
+    if (playing) setPlaying(true);
+  };
+  byId('follow-recipe').addEventListener('click', () => {
+    const { scale, drs } = getSnapshot();
+    if (scale.following) skip(drs.remaining);
+    else send({ type: 'followRecipe' });
+  });
+  const both = byId('both');
+  let pressedAt = null;
+  const pressBoth = () => {
+    if (Object.values(getSnapshot().held).some(Boolean)) return;
+    pressedAt = getSnapshot().now;
+    buttons.down('circle', 'chord');
+    buttons.down('square', 'chord');
+  };
+  const releaseBoth = () => {
+    if (pressedAt === null) return;
+    const remaining = pressedAt + CHORD_MS - getSnapshot().now;
+    if (remaining > 0) skip(remaining);
+    buttons.up('circle', 'chord');
+    buttons.up('square', 'chord');
+    pressedAt = null;
+  };
+  const cancelBoth = () => {
+    buttons.cancel('chord');
+    pressedAt = null;
+  };
+  both.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    both.setPointerCapture(event.pointerId);
+    pressBoth();
+  };
+  both.onpointerup = releaseBoth;
+  both.onpointercancel = cancelBoth;
+  both.onlostpointercapture = cancelBoth;
+  both.onclick = event => {
+    if (event.detail === 0) {
+      pressBoth();
+      releaseBoth();
+    }
+  };
+  window.addEventListener('blur',cancelBoth);
   bindButtons(buttons);
 }
 
@@ -52,10 +105,11 @@ function bindButtons(buttons) {
     keys.clear();
     buttons.cancel('local');
   };
-  for (const name of ['circle', 'square']) {
-    const button = byId(name);
+  for (const button of document.querySelectorAll('.physical-button, [data-physical]')) {
+    const name = button.dataset.physical || button.id;
     button.addEventListener('pointerdown', event => {
       if (button.disabled || event.button !== 0 || pointerIds.has(name)) return;
+      if (document.activeElement === byId('weight')) document.activeElement.blur();
       event.preventDefault();
       pointerIds.set(name, event.pointerId);
       button.setPointerCapture(event.pointerId);

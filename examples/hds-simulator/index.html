@@ -14,7 +14,7 @@
   <header class="app-header chrome">
     <div class="identity"><span class="brand">HDS<span class="brand-dot"></span></span><div><h1>Browser Simulator</h1><span class="version">V8.1 <span aria-hidden="true">/</span> 3.1.18 demo</span></div></div>
     <nav class="drs-links" aria-label="SofronioDRS simulator">
-      <strong>SofronioDRS</strong><a href="?drs=wifi">WiFi</a><a href="?drs=ble">BLE</a>
+      <strong>SofronioDRS</strong><a href="?drs=scale">Scale only</a><a href="?drs=wifi">WiFi</a><a href="?drs=ble">BLE</a>
     </nav>
   </header>
   <div class="workspace">
@@ -28,6 +28,7 @@
             <div class="reading"><span>Displayed</span><output id="net-weight">0.0 g</output></div>
             <div class="pour-row"><label for="pour-rate">Pour rate</label><div class="number-with-unit"><div class="number-field"><input id="pour-rate" type="number" min="0" max="1000" step="1" value="3" inputmode="decimal"><button id="pour-rate-step-up" type="button" class="number-step step-up" title="Increase pour rate" aria-label="Increase pour rate"><span data-icon="ChevronUp" aria-hidden="true"></span></button><button id="pour-rate-step-down" type="button" class="number-step step-down" title="Decrease pour rate" aria-label="Decrease pour rate"><span data-icon="ChevronDown" aria-hidden="true"></span></button></div><span>g/s</span></div></div>
             <button type="button" id="pour" class="wide-button"><span data-icon="Droplets" aria-hidden="true"></span><span id="pour-label">Start pouring</span></button>
+            <button type="button" id="follow-recipe" class="wide-button primary" hidden><span data-icon="StepForward" aria-hidden="true"></span><span>Follow recipe</span></button>
             <div class="surface-actions" role="group" aria-label="Surface taps"><button id="double-tap" type="button" class="text-button" title="Double surface tap" disabled>2x tap</button><button id="triple-tap" type="button" class="text-button" title="Triple surface tap" disabled>3x tap</button></div>
           </section>
           <section class="control-section">
@@ -76,6 +77,11 @@
           </div>
         </div>
       </section>
+      <div class="scale-actions chrome" role="group" aria-label="Scale buttons" hidden>
+        <button id="action-circle" data-physical="circle" class="text-button" type="button"><span data-icon="Circle" aria-hidden="true"></span><span>Tare</span></button>
+        <button id="both" type="button" class="text-button" title="Hold both buttons"><span data-icon="List" aria-hidden="true"></span><span>Menu</span></button>
+        <button id="action-square" data-physical="square" class="text-button" type="button"><span data-icon="Square" aria-hidden="true"></span><span>Start</span></button>
+      </div>
       <div class="notice-row chrome"><output id="notice" role="status" aria-live="polite">Loading renderer</output><span id="timer-reading" class="timer-reading"></span></div>
       <footer class="viewport-footer chrome"><span>128 &times; 64 <span class="footer-separator">/</span> Demo 3.1.18</span><span id="renderer-version">U8g2</span></footer>
     </main>

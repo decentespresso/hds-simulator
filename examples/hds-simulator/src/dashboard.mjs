@@ -7,6 +7,7 @@ export async function startDashboard(type) {
   const label = wifi ? 'WiFi' : 'BLE';
   const scale = document.getElementById('scale-window');
   const links = document.querySelector('.drs-links');
+  links.querySelector('[href="?drs=scale"]').remove();
   const active = links.querySelector('[href="?drs='+type+'"]');
   active.setAttribute('aria-current','page');
   const menu = document.querySelector('.deployment-nav [aria-current]');

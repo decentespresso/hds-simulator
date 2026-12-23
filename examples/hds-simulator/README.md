@@ -19,6 +19,38 @@ firmware's battery buckets, blink timing and bitmap assets wherever a charging
 icon is drawn. Existing sample icons and menus without charging icons remain
 unchanged. The renderer metadata records the correction.
 
+## SofronioDRS Standalone Preview
+
+Open `?drs=scale` to brew without a dashboard. This simulator-only
+mode uses separate saved settings and defaults to `XOR side strips`. Each held
+button inverts a full-height 12-pixel strip on its side of the OLED, including
+the text underneath, on menus, recipe previews and brew screens.
+
+In the quick menu, tap Circle to advance or hold it to go back one item. Tap
+Square to select or hold it to go back a level. Hold both for 500 ms to open
+the menu from idle weighing, go back one level or exit the quick menu. The
+middle simulator button performs this same two-button gesture. In an editor,
+`Step` toggles fine and coarse changes; only `Save` commits the value.
+
+Select Recipes, browse the six previews and press Square to use one. Press
+Square again to tare and wait for water. Use the pouring controls for a manual
+brew or choose `Follow recipe` to simulate the pours and `Next step` to advance.
+During a manual brew, finish typing an applied weight with Enter or by leaving
+the field so intermediate digits are not mistaken for cup removal.
+
+Before water arrives, Square cancels. Once the timer starts, tap Square to
+stop and view the result, or hold Square or both buttons to choose between
+`Keep brewing` and `Discard brew`. The timer continues during confirmation.
+Cancel and Discard return to the corresponding quick menu item. After a
+completed recipe, tap Square for the same recipe's dose screen or hold both
+buttons for the quick menu. Neither action tares the scale or starts a brew.
+
+`Settings > Startup` applies on reload, restart and wake. `Last used` opens
+the quick menu until the first completed brew, then restores that recipe,
+free pour or espresso. Previewing, cancelling or stopping a recipe early
+does not replace the last completed brew. The other startup choices are
+`Free pour`, `Espresso` and `Quick menu`.
+
 ## Run Without Build Tools
 
 In a prepared bundle, double-click `START.cmd` on Windows or `START.command`
@@ -131,7 +163,7 @@ restores them.
 ## Verification
 
 ```sh
-node --test examples/hds-simulator/tests/state.test.mjs
+node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/scale.test.mjs
 node --test examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
 node examples/hds-simulator/tests/render-parity.mjs /path/to/cache/renderer-native
 node examples/hds-simulator/tests/menu-layout.mjs /path/to/cache/renderer-native /path/to/main/examples/hds-simulator/src/renderer.mjs

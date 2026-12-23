@@ -294,6 +294,135 @@ async function isolation(currentPage, demoPage) {
   check(await currentPage.evaluate(() => localStorage.getItem('hds-pages-unrelated')) === 'keep', 'Both resets preserve unrelated origin storage');
 }
 
+async function standalone(page, url, label, touch) {
+  await page.goto(url + '?drs=scale');
+  await ready(page);
+  const hit = id => press(page,id,touch);
+  check((await current(page)).buttonFeedback === 'lines' && !await page.locator('iframe').count(),label+' standalone XOR strips');
+  await hit('both');
+  check((await current(page)).screen === 'weighing',label+' exit to scale');
+  await hit('both');
+  await hit('square');
+  const idlePreview = await pixels(page);
+  await page.locator('#circle').focus();
+  await page.keyboard.down('c');
+  const pressed = await pixels(page);
+  check(pressed.every((value,i)=>value === (leftStrip(i) ? invert(idlePreview[i]) : idlePreview[i])),label+' full-height Circle XOR');
+  await page.keyboard.down('s');
+  const both = await pixels(page);
+  check(both.every((value,i)=>value === (rightStrip(i) ? invert(pressed[i]) : pressed[i])),label+' full-height Square XOR');
+  await step(page,500);
+  await page.keyboard.up('c');
+  await page.keyboard.up('s');
+  check((await current(page)).menu.panel === 'quick',label+' both go back one level');
+  await hit('square');
+  check(await page.locator('#both').innerText() === 'Back',label+' visible Back in recipes');
+  const previews = new Set();
+  for (let i=0; i<6; i++) {
+    const state = await current(page);
+    check(state.menu.index === i && state.menu.panel === 'recipes',label+' preview '+i);
+    previews.add((await pixels(page)).join(''));
+    if (i===0) await screenshot(page,label+'-standalone.png');
+    await hit('circle');
+  }
+  check(previews.size === 6,label+' distinct OLED previews');
+  await hit('action-square');
+  await hit('square');
+  await step(page,1000);
+  check((await current(page)).drs.guide===9,label+' first water wait');
+  await hit('follow-recipe');
+  await step(page,5000);
+  await hit('circle');
+  check((await current(page)).weight===25,label+' no accidental tare');
+  await hit('follow-recipe');
+  check((await current(page)).drs.guide===5,label+' skip to wait');
+  await hit('view-oled');
+  await screenshot(page,label+'-standalone-wait.png');
+  await step(page,110000);
+  await hit('action-square');
+  check((await current(page)).drs.result.weight_g===250,label+' guided result');
+  await step(page,30000);
+  check(await page.locator('#action-square').innerText()==='Next dose',label+' result waits for dismissal');
+  await screenshot(page,label+'-standalone-complete.png');
+  await hit('action-square');
+  const repeat = await current(page);
+  check(repeat.screen==='weighing' && repeat.drs.guide===1 && repeat.weight===250 &&
+    !repeat.timerRunning && !repeat.timerMs && !repeat.tareUntil,label+' same dose without automatic tare');
+  await reload(page);
+  const restored = await current(page);
+  check(restored.screen==='weighing' && restored.drs.name==='Hoffmann 1-Cup' && restored.drs.guide===1 &&
+    restored.scale.phase==='idle',label+' restores completed recipe');
+  await screenshot(page,label+'-standalone-dose.png');
+  check(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),label+' scale fits');
+  await standaloneExit(page,label,hit);
+  await startupOptions(page,label,hit);
+}
+
+async function startupOptions(page,label,hit) {
+  for (const [mode,option] of [['pour','Free pour'],['espresso','Espresso'],['menu','Quick menu'],['last','Last used']]) {
+    if ((await current(page)).screen==='weighing') await hit('both');
+    for (let i=0; i<3; i++) await hit('action-circle');
+    await hit('action-square');
+    await hit('action-circle');
+    await hit('action-square');
+    const { menu } = await current(page);
+    check(menu.panel==='startup',label+' opens Startup');
+    if (mode==='pour') await screenshot(page,label+'-standalone-startup.png');
+    const target = menu.rows.findIndex(row => row.startsWith(option));
+    check(target >= 0,label+' offers '+option);
+    const steps = (target - menu.selected + menu.rows.length) % menu.rows.length;
+    for (let i=0; i<steps; i++) await hit('action-circle');
+    await hit('action-square');
+    await reload(page);
+    const s = await current(page);
+    check(s.settings.startup===mode && !s.timerRunning && !s.tareUntil,label+' saved startup '+mode);
+    check(mode==='menu' ? s.menu.panel==='quick' : s.screen==='weighing' &&
+      s.drs.mode===Number(mode==='espresso') && s.drs.name===(mode==='last' ? 'Hoffmann 1-Cup' : undefined),
+      label+' correct startup screen '+mode);
+  }
+}
+
+async function standaloneExit(page,label,hit) {
+  await hit('square');
+  await step(page,600);
+  const weight = page.locator('#weight');
+  await weight.fill('80');
+  await weight.blur();
+  await step(page,3000);
+  await weight.selectText();
+  await weight.pressSequentially('150');
+  await weight.blur();
+  const pouring = await current(page);
+  check(pouring.timerRunning && pouring.weight===150,label+' typing a new weight does not remove the dripper');
+  check(await page.locator('#both').innerText() === 'Cancel',label+' visible Cancel during brewing');
+  await hit('both');
+  check((await current(page)).menu.panel==='abort',label+' Cancel asks before discarding');
+  await hit('action-square');
+  check((await current(page)).timerRunning,label+' Keep brewing preserves timer');
+  await page.locator('#square').focus();
+  await page.keyboard.down('s');
+  await step(page,900);
+  await page.keyboard.up('s');
+  check((await current(page)).menu.panel==='abort',label+' hold Square also asks before discarding');
+  await hit('action-circle');
+  await screenshot(page,label+'-standalone-discard.png');
+  await hit('action-square');
+  const discarded = await current(page);
+  check(discarded.menu.panel==='quick' && discarded.menu.rows[discarded.menu.selected]==='Recipes' &&
+    !discarded.timerRunning && !discarded.drs.name && !discarded.timerMs,label+' discard returns to Recipes without reopening it');
+  await screenshot(page,label+'-standalone-exit.png');
+  await hit('action-circle');
+  await hit('action-square');
+  await hit('action-circle');
+  await hit('action-square');
+  await hit('action-square');
+  await hit('both');
+  check((await current(page)).menu.panel==='pour' && (await current(page)).settings.pourDose===160,label+' Back cancels draft');
+  await hit('both');
+  await hit('both');
+  check((await current(page)).screen==='weighing' && !(await current(page)).drs.name,label+' exit to plain weighing');
+}
+
 async function menuBrew(page, url) {
   await page.goto(url);
   await ready(page);
@@ -555,6 +684,7 @@ try {
     for (const type of ['wifi','ble']) await dashboard(pages[1].page,pages[1].url,type,name);
     if (!touch) await delayedGraph(pages[1].page,pages[1].url);
     if (!touch) await menuBrew(pages[1].page,pages[1].url);
+    await standalone(pages[1].page,pages[1].url,name,touch);
     await context.close();
   }
   check(requests.every(request => new URL(request).origin === origin), 'All static browser requests stay on the test origin');
