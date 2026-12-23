@@ -28,7 +28,7 @@ plugin (GPLv3), derived from SofronioDRS. Recipe details include brewing
 sources and adaptation notes. The BLE view includes the plugin's three
 preset covers and its recipe collection. The [Spiral 350 image](https://pxhere.com/en/photo/1488461)
 by rawpixel.com was marked [CC0](https://pxhere.com/en/license).
-The other 17 collection images are generated illustrations, not official
+The other 53 collection images are generated illustrations, not official
 product photographs or endorsements.
 
 - [Lucide icons](licenses/DRS-LICENSE-lucide-static)

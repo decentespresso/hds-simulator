@@ -28,18 +28,29 @@ function section(source, first, last) {
 }
 
 const shared = ['recording','history','trace-file','recipes','ghost','drs-targets','flow-practice'];
-const common = ['profiles','motion','library','espresso','instrument','brew'];
+const common = ['profiles','motion','library','scaling','discovery','espresso','instrument','brew'];
 const bundle = (await read(wifi,'index.html')).includes('./dashboard.js');
 const wifiScripts = bundle ? join(plugin,'assets','wifi') : wifi;
+const wifiScript = name => read(bundle && shared.includes(name) && name !== 'drs-targets'
+  ? join(plugin,'assets') : wifiScripts, name+'.js');
 if (bundle) {
-  const order = [...shared,'device-transfer','wifi','controls','profiles','motion','collection','library','espresso','instrument','brew'];
-  const sources = await Promise.all(order.map(name =>
-    read(shared.includes(name) ? join(plugin,'assets') : wifiScripts, name+'.js')));
-  assert.equal(await read(wifi,'dashboard.js'),sources.join('\n;\n'),'Stale WiFi dashboard bundle');
+  const order = [...shared,'device-transfer','wifi','controls','profiles','motion','collection','library','scaling','discovery','espresso','instrument','brew'];
+  const sources = await Promise.all(order.map(wifiScript));
+  function compact(script) {
+    let template = false;
+    return script.split('\n').map((line,i,lines) => {
+      const keep = template || i && lines[i-1].trimEnd().endsWith('\\');
+      if (line.split('`').length % 2 === 0) template = !template;
+      return keep ? line : line.replace(/^ +/,'');
+    }).join('\n');
+  }
+  assert.equal(await read(wifi,'dashboard.js'),sources.map(compact).join('\n;\n'),'Stale WiFi dashboard bundle');
 }
 for (const name of [...shared, ...common]) {
-  const script = await read(bundle && shared.includes(name) ? join(plugin,'assets') : wifiScripts, name+'.js');
-  assert.equal(script, await read(shared.includes(name) ? join(plugin,'assets') : external, name+'.js'));
+  const source = await read(shared.includes(name) ? join(plugin,'assets') : external, name+'.js');
+  const script = name === 'drs-targets' ? section(source,'const drsTargetsKey','function makeDrsDoseControl(').trimEnd()+'\n' : source;
+  const expected = name === 'library' ? script.replace(section(script,'function showPhoto(','function download('),'') : script;
+  assert.equal(await wifiScript(name),expected);
   const code = name === 'brew' ? section(script,'const onScale', 'if (onScale) {\n  transport = wifiTransport') : script;
   await emit(name, name === 'library' ? code.replace("['hoffmann.webp', 'kasuya.webp', 'howell.webp'];",
     "['hoffmann.webp', 'kasuya.webp', 'howell.webp'].map(file => typeof demoPhotos === 'undefined' ? null : demoPhotos[file]);") : code);
@@ -56,9 +67,14 @@ for (const [type,root] of [['wifi',wifi], ['ble',external]]) {
   let collection = await read(radio ? root : wifiScripts,'collection.js');
   let css = (await read(root,'brew.css')) + (await read(root,'motion.css'));
   if (radio) {
+    const guides = (await read(root,'pour-overs.js')).trim();
+    const prefix = 'const brewerGuides = ';
+    assert(guides.startsWith(prefix) && guides.endsWith(';'));
+    const entries = JSON.parse(guides.slice(prefix.length,-1));
+    collection += '\n' + prefix + '[\n' + entries.map(entry => JSON.stringify(entry)).join(',\n') + '\n];\n';
     const images = ['hoffmann.webp','kasuya.webp','howell.webp',
       ...Array.from(collection.matchAll(/"file":\s*"([a-z0-9-]+\.webp)"/g), match => match[1])];
-    assert.equal(new Set(images).size,21);
+    assert.equal(new Set(images).size,57);
     const media = {};
     for (const image of images) media[image] = 'data:image/webp;base64,' + await read(root,image,'base64');
     for (const family of ['archivo','manrope']) {
@@ -66,7 +82,7 @@ for (const [type,root] of [['wifi',wifi], ['ble',external]]) {
       css = css.replace(file,'data:font/woff2;base64,' + await read(root,file,'base64'));
     }
     await emit('media','const demoPhotos = '+JSON.stringify(media,null,1)+';\n');
-    collection += '\nfor (const entry of [...brewCollection.pour_over,...brewCollection.espresso]) entry.photo.file = demoPhotos[entry.photo.file];\n';
+    collection += '\nfor (const entry of [...brewCollection.pour_over,...brewerGuides,...brewCollection.espresso]) entry.photo.file = demoPhotos[entry.photo.file];\n';
   } else {
     assert(!collection.includes('.webp'));
     css += await read(root,'wifi.css');

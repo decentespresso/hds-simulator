@@ -25,7 +25,10 @@ not on GitHub Pages. There is no Bluetooth connection in either version.
 
 The demo also includes the [SofronioDRS WiFi dashboard](https://decentespresso.github.io/hds-simulator/demo/?drs=wifi)
 and [BLE dashboard](https://decentespresso.github.io/hds-simulator/demo/?drs=ble).
-Both start with simulated scale readings. Loading a recipe shows the dosing
+Both start with simulated scale readings and include 51 pour-over guides
+and six espresso profiles. The dashboards share saved recipe sizes and
+sound preferences on this site. Open **Settings > Sound & brew cues**
+for step sounds and pour pace tones. Loading a recipe shows the dosing
 screen; starting a brew drives the HDS OLED, graph and history from the same
 session. Circle tares when idle. Square starts or stops a simulated brew and
 closes a finished result. Only the OLED toggles zoom. These views share browser-local

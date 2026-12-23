@@ -1,34 +1,10 @@
-function saveScaleSetting(key, amount, enabled) {
+function saveScaleSetting(key, amount) {
   const value = Math.round(amount * 10);
-  return key === 'target' ? transport.send(7, [Number(enabled), value]) :
+  return key === 'ratio' ? transport.send(7, [Number($('enabled').checked), value]) :
     transport.send(6, [Number(key === 'espresso'), value & 255, value >> 8]);
 }
 
-function settings() {
-  const online = connected && frame;
-  const options = [...smoothingLevels].map(([ms, name]) =>
-    `<option value="${ms}" ${ms === smoothingMs ? 'selected' : ''}>${name} · ${ms ? ms + ' ms' : 'Scale value'}</option>`).join('');
-  const dose = (key, name) => `<form id="${key}Form">${number(key, name + ' dose (g)', frame[key], 1, 100, 0.5)}
-    <button>Save</button></form>`;
-  const scale = online ? `${dose('pour','Pour-over')}${dose('espresso','Espresso')}
-    <form id="targetForm">${number('ratio','Espresso ratio', frame.ratio, 1, 4)}
-    <label>Target<input type="checkbox" id="enabled" ${frame.enabled ? 'checked' : ''}></label><button>Save</button></form>` :
-    action('connectScale','bluetooth','Connect scale',true);
-  modal('Settings', `<div class="stack"><label>Dashboard flow smoothing<select id="smoothing">${options}</select></label>
-    <small>Scale</small>${scale}</div>`);
-  $('smoothing').onchange = safe(event => {
-    setSmoothing(Number(event.target.value));
-    localStorage.setItem(smoothingKey, String(smoothingMs));
-  });
-  if (!online) {
-    click('connectScale', connections);
-    return;
-  }
-  for (const key of ['pour','espresso','target']) {
-    $(key + 'Form').onsubmit = safe(async event => {
-      event.preventDefault();
-      await saveScaleSetting(key, +$(key === 'target' ? 'ratio' : key).value, $('enabled').checked);
-      $('error').textContent = 'Saved on ' + (simulation ? 'simulator.' : 'scale.');
-    });
-  }
+function espressoTargetForm() {
+  return `<form id="targetForm">${number('ratio','Espresso ratio','',1,4)}
+    <label>Target<input type="checkbox" id="enabled"></label><button>Save</button></form>`;
 }

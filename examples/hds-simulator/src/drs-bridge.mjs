@@ -99,10 +99,13 @@ async function physicalButton(event) {
     if (demoConfig?.recipe) {
       mode = 'Recipes';
       nav();
-      prepare(pourRecipes.find(r => r.name === demoConfig.recipe.name) ?? demoConfig.recipe);
+      const loaded = demoConfig.recipe;
+      const match = pourRecipes.map(preferredSize).find(r => r.name === loaded.name &&
+        r.dose_dg === loaded.dose_dg && JSON.stringify(r.steps) === JSON.stringify(loaded.steps));
+      prepare(match ?? loaded);
     } else navigate('Pour-over');
   }
-  if ($('start')?.disabled) return notify('Review the profile before starting.');
+  if ($('start')?.disabled) return;
   $('start')?.click();
 }
 

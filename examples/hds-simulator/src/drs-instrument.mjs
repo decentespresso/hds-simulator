@@ -20,6 +20,7 @@ function receive(f) {
     lastDevice = identity;
   }
   frame = f;
+  if (connected) $('instrument').classList.remove('stale');
   if (!live) updateSetup();
   const key = identity + ':' + f.id;
   const running = f.phase === 1 || f.phase === 2 || (f.start > 0 && f.start < 4);
@@ -45,6 +46,7 @@ function receive(f) {
     $('sequence').innerHTML = current.recipe ? '<ol>' + stepsList(current.recipe) + '</ol>' : '';
     mountGauge(f);
     $('deleteDialog').close('cancel');
+    $('refine')?.close();
     $('dialog').close();
     showInstrument(true);
   }
@@ -63,7 +65,9 @@ function receive(f) {
       if (key === interruptedKey || missingTail(f, shot.samples.at(-1).timer_elapsed_ms, f.interval)) shot = { ...shot, partial: true };
       if (current.recipe) shot = { ...shot, recipe: current.recipe };
       const name = (simulation ? 'Sim · ' : '') + $('runTitle').textContent;
-      if (!onScale || !practice) historyDb.save(shot, makeDrsTraceId(shot), name).catch(error => notify(error.message));
+      const recipe = current.recipe || current.profile;
+      if (!onScale || !practice) saveBrew({ shot, traceId:makeDrsTraceId(shot), name,
+        recipeId: recipe ? libraryId(recipe) : null });
     }
   } else if (!running) {
     leave();
@@ -74,12 +78,15 @@ function receive(f) {
 }
 
 function showInstrument(show) {
+  brewAids.reset();
   live = show;
+  $('instrument').classList.remove('stale');
   $('notice').textContent = '';
   document.body.classList.toggle('focused', show);
   $('instrument').hidden = !show;
   $('stop').hidden = !show;
   $('done').hidden = show;
+  showRecovery();
   window.scrollTo(0, 0);
 }
 function leave() {
@@ -93,13 +100,23 @@ function leave() {
 function renderFrame(f) {
   const done = f.phase === 3;
   const recipe = current.recipe;
+  const step = recipe?.steps[f.step - 1];
+  const draining = recipe && f.guide === 6;
+  const guided = !!(f.phase === 2 && !f.mode && (draining || step && (f.guide === 4 || f.guide === 5)));
+  const valve = guided && step ? valveTime(step) : 0;
+  const closing = valve && f.remaining > (step.seconds - valve) * 1000;
+  if (connected && live) {
+    if (done || f.guide === 6) brewAids.cue('end');
+    else if (f.phase === 2 && f.step) brewAids.cue(closing ? 'valve' : f.step, closing || f.guide === 5);
+    brewAids.run(!done);
+  }
   const samples = f.id && shot?.id === f.id ? shot.samples : [];
   const time = done ? f.seconds : (drsTimerElapsed(f.now, f) ?? 0) / 1000;
   const elapsed = samples.at(-1)?.timer_elapsed_ms;
   const ghost = current.reference?.shot;
   const comparison = ghost && (done ? ghost.result.weight_g : drsReferenceWeight(displaySeries(ghost.samples), elapsed));
   const free = drsWeightTarget(targets.pour, f.dose_g || f.pour);
-  const target = ghost ? comparison : done && recipe ? water(recipe) : f.mode || recipe || f.guide ? current.browserTarget || f.target || null :
+  const target = ghost ? comparison : done && recipe ? water(recipe) : f.mode || recipe || f.guide ? f.target || null :
     waterTarget ?? free?.target_g;
   const tip = !done && f.sample_ms != null && samples.at(-1)?.timestamp === f.sample_ms ?
     displaySeries(samples).at(-1) : null;
@@ -119,29 +136,41 @@ function renderFrame(f) {
   $('deltaLabel').textContent = practice ? 'Delta · g/s' : ghost ? 'vs Ghost · g' : 'Delta · g';
   $('delta').classList.toggle('inRange', difference != null && Math.abs(difference) <=
     (practice ? targets.flow.tolerance : recipe || f.mode ? 2 : targets.pour.below));
-  const step = recipe?.steps[f.step - 1];
-  const cue = f.cue || step?.cue || (f.guide === 5 ? 'Wait' : 'Pour');
-  $('cue').textContent = done ? (recipe ? recipeResult(difference) : 'Brew complete') : f.guide === 6 ? 'Drawdown' :
-    f.step ? f.step + '/' + (recipe?.steps.length || f.count) + ' · ' + cue :
-    practice ? 'Hold ' + targets.flow.target + ' g/s' : f.first_drop_ms != null ?
-      'First drop · ' + (f.first_drop_ms / 1000).toFixed(1) + ' s' : state;
-  const showRatio = f.dose_g && (!f.mode || f.first_drop_ms != null || done);
-  $('countdown').textContent = !done && f.guide && f.remaining ? clock(Math.ceil(f.remaining / 1000)) :
-    showRatio ? '1:' + (weight / f.dose_g).toFixed(2) : '';
-  const next = f.guide && (f.next || recipe?.steps.slice(f.step).find(s => s.target_dg)?.target_dg / 10);
-  $('next').textContent = done ? 'Peak ' + f.result.peak_flow_g_s.toFixed(1) + ' g/s' :
-    next ? 'Next ' + next + ' g' : f.over ? 'Over target' : f.reached ? 'Reached' : '';
-  $('detail').textContent = practice ? '±' + targets.flow.tolerance + ' g/s' : target == null ?
-    'Dose ' + (f.dose_g || 0) + ' g' : (ghost ? 'Ghost ' : 'Target ') + target.toFixed(1) + ' g';
+  $('instrument').classList.toggle('guided',guided);
+  $('livePace').hidden = !guided;
+  if (guided && draining) {
+    $('stepLabel').textContent = 'All steps complete';
+    if ($('cue').textContent !== 'Drawdown') $('cue').textContent = 'Drawdown';
+    $('detail').textContent = 'Let the coffee drain';
+    $('countdown').textContent = $('nextTime').textContent = '';
+    $('next').textContent = 'Stop recording when drained';
+    showPaceBar(0,flow,'Draining');
+  } else if (guided) {
+    showGuide(f,recipe,step,weight,flow,closing);
+  } else {
+    const cue = f.cue || (f.guide === 5 ? 'Wait' : 'Pour');
+    $('cue').textContent = done ? (recipe ? recipeResult(difference) : 'Brew complete') : f.guide === 6 ? 'Drawdown' :
+      f.step ? f.step + '/' + (recipe?.steps.length || f.count) + ' · ' + cue :
+      practice ? 'Hold ' + targets.flow.target + ' g/s' : f.first_drop_ms != null ?
+        'First drop · ' + (f.first_drop_ms / 1000).toFixed(1) + ' s' : state;
+    const showRatio = f.dose_g && (!f.mode || f.first_drop_ms != null || done);
+    $('countdown').textContent = !done && f.guide && f.remaining ? clock(Math.ceil(f.remaining / 1000)) :
+      showRatio ? '1:' + (weight / f.dose_g).toFixed(2) : '';
+    $('next').textContent = done ? 'Peak ' + f.result.peak_flow_g_s.toFixed(1) + ' g/s' :
+      f.guide && f.next ? 'Next target ' + f.next + ' g' : f.over ? 'Over target' : f.reached ? 'Reached' : '';
+    $('detail').textContent = practice ? '±' + targets.flow.tolerance + ' g/s' : target == null ?
+      'Dose ' + (f.dose_g || 0) + ' g' : (ghost ? 'Ghost ' : 'Target ') + target.toFixed(1) + ' g';
+  }
   $('comparison').textContent = done && f.missed && f.guide ? 'Below target at a pour deadline' :
     score ? Math.round(score.inBand) + '% in range · σ ' + score.deviation.toFixed(2) + ' g/s' :
-    f.guide === 4 && f.pace >= 0 ? 'Pace ' + sign(weight - f.pace) + ' g' :
+    guided ? 'Goal ' + water(recipe) + ' g' : f.guide === 4 && f.pace >= 0 ? 'Pace ' + sign(weight - f.pace) + ' g' :
     done && f.mode && f.first_drop_ms != null ? 'First drop ' + (f.first_drop_ms / 1000).toFixed(1) + ' s' :
     current.mode === 'Pour-over' && target ? 'Tolerance ±' + targets.pour.below + ' g' :
     f.dose_g ? 'Dose ' + f.dose_g + ' g' : '';
   advanceGauge(done ? f : { ...f, weight, flow }, target, done, step);
   $('stop').hidden = done;
   $('done').hidden = !done;
+  if (done) showRecovery();
   const targetG = ghost || practice || f.guide ? null : target;
   const plan = recipe ? current.plan : f.mode ? espressoPace(f, targetG, current.paceSeconds) : null;
   current.graph = { recipe, plan, targetG };
@@ -149,6 +178,14 @@ function renderFrame(f) {
   $('reference').classList.toggle('both', !!(ghost || plan?.flow.length));
   $('reference').textContent = ghost ? 'Ghost' : recipe ? 'Plan' : 'Est. pace ' + current.paceSeconds + ' s';
   updateGraph(samples, done);
+}
+
+function pourRate(f, step, weight) {
+  if (!step?.seconds || !step.target_dg || f.mode || f.phase !== 2 || !f.trun || f.guide !== 4 ||
+      f.sample_ms == null || f.reached || f.over || f.flow <= .15 || f.target !== step.target_dg / 10) return 0;
+  const pace = drsRecipeStepPace(step);
+  const left = f.remaining / 1000 - (step.seconds - pace);
+  return left > 0 && left <= pace && f.target > weight ? (f.target - weight) / left : 0;
 }
 
 function espressoPace(f, targetG, seconds) {
@@ -399,4 +436,282 @@ function plot(canvas, samples, ghost, graph, fraction = 1) {
     }
   }
   ctx.restore();
+}
+
+function pourChime(audio, rising) {
+  const rate = 44100;
+  const buffer = audio.createBuffer(1,Math.round(.62*rate),rate);
+  const samples = buffer.getChannelData(0);
+  function strike(start, hz, duration, decay) {
+    const offset = Math.round(start*rate), length = Math.round(duration*rate);
+    for (let i=0; i<length; i++) {
+      const t = i/rate, phase = 2*Math.PI*hz*t;
+      const envelope = (1-Math.exp(-t*650))*Math.exp(-t/decay)*Math.min(1,(length-i)/(rate*.032));
+      const harmonics = .19*Math.sin(phase*2.001) + .095*Math.sin(phase*3.97);
+      samples[offset+i] += envelope*(Math.sin(phase) + Math.exp(-t/.03)*harmonics);
+    }
+  }
+  strike(.04,rising ? 493.88 : 783.99,.29,.069);
+  strike(.185,rising ? 783.99 : 493.88,.37,.09);
+  const energy = Math.sqrt(samples.reduce((sum,v) => sum + v*v,0)/rate);
+  const trim = .019/energy;
+  for (let i=0; i<samples.length; ++i) samples[i] *= trim;
+  return buffer;
+}
+
+function makePourChimes(report) {
+  const buffers = {};
+  let source, preview, direction, since, lastFrame, lastTone;
+
+  function stop() {
+    source?.stop();
+    source = null;
+    preview = false;
+  }
+  function play(audio, key, volume, test=false) {
+    stop();
+    if (!audio || !volume) return;
+    try {
+      const node = audio.createBufferSource(), gain = audio.createGain();
+      node.buffer = buffers[key] ??= pourChime(audio,key === 'slow');
+      gain.gain.value = volume/100;
+      node.connect(gain);
+      gain.connect(audio.destination);
+      node.onended = () => {
+        if (node === source) {
+          source = null;
+          preview = false;
+        }
+      };
+      node.start();
+      source = node;
+      preview = test;
+    } catch { report('Sound unavailable.'); }
+  }
+  function reset() {
+    stop();
+    direction = null;
+    lastTone = -Infinity;
+  }
+  function update(audio, key, volume) {
+    const now = performance.now();
+    if (!key || preview || key !== direction || now-lastFrame > 750) {
+      if (!preview) stop();
+      direction = preview ? null : key;
+      since = now;
+    } else if (now-since >= 800 && now-lastTone >= 2500 && audio?.state === 'running') {
+      play(audio,key,volume);
+      lastTone = now;
+    }
+    lastFrame = now;
+  }
+  reset();
+  return {reset,play,update};
+}
+
+function makeBrewAids() {
+  const key = 'sofronio.brew-cues/v1';
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  const available = {sound:!!Audio, pace:!!Audio, vibration:!!navigator.vibrate, awake:!!navigator.wakeLock?.request};
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+  const enabled = {sound:saved?.sound === true, pace:saved?.pace === true,
+    vibration:saved?.vibration === true, awake:saved?.awake !== false};
+  const levels = {
+    volume:drsRecipeInteger(saved?.volume,0,100) ? saved.volume : 100,
+    tolerance:drsRecipeInteger(saved?.tolerance,5,20) ? saved.tolerance : 10
+  };
+  const chimes = makePourChimes(report);
+  const on = name => enabled[name] && available[name];
+  let dialog, audio, previous, lock, pending = false, running = false, visible = !document.hidden;
+  let wakeStatus = '';
+
+  function refresh() {
+    $('liveCues')?.classList.toggle('enabled',on('sound') || on('vibration') || on('pace'));
+    if (!dialog?.open) return;
+    $('paceOptions').hidden = !on('pace');
+    for (const name of Object.keys(levels)) {
+      const value = (name === 'tolerance' ? '±' : '') + levels[name] + '%';
+      $(name+'Value').textContent = value;
+      $('cue-'+name).setAttribute('aria-valuetext',value);
+    }
+    $('trySlow').disabled = $('tryFast').disabled = !levels.volume;
+    $('tryCue').disabled = !on('sound') && !on('vibration');
+    $('awakeState').textContent = !available.awake ? window.isSecureContext ? 'Unavailable' : 'Requires HTTPS' :
+      !enabled.awake ? '' : lock ? 'Active' : wakeStatus;
+  }
+
+  const needsLock = () => running && visible && on('awake');
+  async function syncLock() {
+    if (!needsLock()) {
+      const held = lock;
+      lock = null;
+      wakeStatus = '';
+      refresh();
+      if (held) await held.release().catch(() => {});
+      return;
+    }
+    if (lock || pending) return;
+    pending = true;
+    try {
+      const held = await navigator.wakeLock.request('screen');
+      if (!needsLock()) {
+        await held.release();
+        return;
+      }
+      lock = held;
+      held.addEventListener('release', () => {
+        if (held !== lock) return;
+        lock = null;
+        wakeStatus = 'Released by device';
+        refresh();
+      }, {once:true});
+    } catch { wakeStatus = 'Blocked by device'; }
+    finally {
+      pending = false;
+      refresh();
+    }
+  }
+
+  function visibility(show) {
+    visible = show;
+    if (!visible) chimes.reset();
+    syncLock();
+  }
+  document.addEventListener('visibilitychange', () => visibility(!document.hidden));
+  window.addEventListener('pagehide', () => visibility(false));
+  window.addEventListener('pageshow', () => visibility(!document.hidden));
+
+  function report(message) {
+    if (dialog?.open) $('cueMessage').textContent = message;
+  }
+  function save() {
+    try { localStorage.setItem(key,JSON.stringify({...enabled,...levels})); }
+    catch { report('Preferences saved in this tab only.'); }
+    refresh();
+  }
+  function unlock() {
+    if (!on('sound') && !on('pace')) return;
+    try {
+      if (!audio || audio.state === 'closed') audio = new Audio();
+      if (audio.state !== 'running') audio.resume().catch(() => report('Sound blocked by browser.'));
+    } catch { report('Sound unavailable.'); }
+  }
+  function play(end, wait) {
+    if (!visible) return;
+    if (on('vibration')) {
+      try {
+        if (!navigator.vibrate(end ? [100,80,160] : wait ? 150 : 80)) report('Vibration blocked by device.');
+      } catch { report('Vibration unavailable.'); }
+    }
+    if (!on('sound') || !audio) return;
+    try {
+      const notes = end ? [660,880] : [wait ? 440 : 740];
+      notes.forEach((hz,i) => {
+        const tone = audio.createOscillator(), gain = audio.createGain();
+        const start = audio.currentTime + i*.22;
+        tone.frequency.value = hz;
+        gain.gain.setValueAtTime(0,start);
+        gain.gain.linearRampToValueAtTime(.1,start+.012);
+        gain.gain.exponentialRampToValueAtTime(.0001,start+.32);
+        tone.connect(gain);
+        gain.connect(audio.destination);
+        tone.start(start);
+        tone.stop(start+.33);
+      });
+    } catch { report('Sound unavailable.'); }
+  }
+
+  function open() {
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'brewAids';
+      dialog.setAttribute('aria-labelledby','aidsTitle');
+      const row = (name,label,symbol) => `<label><svg aria-hidden="true"><use href="#drs-icon-${symbol}"/></svg>
+        <span>${label}<span id="${name}State">${available[name] ? '' : 'Unavailable'}</span></span>
+        <input type="checkbox" role="switch" id="cue-${name}" ${on(name) ? 'checked' : ''} ${available[name] ? '' : 'disabled'}></label>`;
+      const slider = (name,label,min,max) => `<label for="cue-${name}">${label}
+        <input type="range" id="cue-${name}" min="${min}" max="${max}" value="${levels[name]}">
+        <span id="${name}Value" aria-hidden="true"></span></label>`;
+      const test = (id,label) => `<button id="${id}"><svg aria-hidden="true"><use href="#drs-icon-play"/></svg>${label}</button>`;
+      dialog.innerHTML = `<div class="spread"><h2 id="aidsTitle">Brew cues</h2>
+        <button id="closeAids" title="Close" aria-label="Close"><svg aria-hidden="true"><use href="#drs-icon-x"/></svg></button></div>
+        ${row('sound','Step sounds','bell')}${row('vibration','Vibration','vibrate')}
+        ${test('tryCue','Test step cue')}
+        ${row('pace','Pour pace','gauge')}
+        <div id="paceOptions" hidden>
+          ${slider('volume','Volume',0,100)}${slider('tolerance','Tolerance',5,20)}
+          <div class="tools">${test('trySlow','Too slow')}${test('tryFast','Too fast')}</div>
+        </div>
+        ${row('awake','Keep screen awake','sun')}
+        <div id="cueMessage" role="status"></div>`;
+      document.body.append(dialog);
+      $('closeAids').onclick = () => dialog.close();
+      $('tryCue').onclick = () => {
+        report('');
+        unlock();
+        chimes.reset();
+        play(false,false);
+      };
+      for (const [id,direction] of [['trySlow','slow'],['tryFast','fast']]) {
+        $(id).onclick = () => {
+          report('');
+          unlock();
+          chimes.play(audio,direction,levels.volume,true);
+        };
+      }
+      for (const name of Object.keys(levels)) {
+        $('cue-'+name).oninput = event => {
+          levels[name] = event.target.valueAsNumber;
+          chimes.reset();
+          save();
+        };
+      }
+      for (const name of Object.keys(enabled)) {
+        $('cue-'+name).onchange = event => {
+          report('');
+          enabled[name] = event.target.checked;
+          if (name === 'pace') chimes.reset();
+          if (name === 'sound' || name === 'pace') unlock();
+          if (name === 'awake') syncLock();
+          save();
+        };
+      }
+    }
+    dialog.showModal();
+    report('');
+    unlock();
+    refresh();
+  }
+  function run(active) {
+    if (active === running) return;
+    running = active;
+    chimes.reset();
+    syncLock();
+  }
+  refresh();
+  return {
+    open, run, unlock,
+    get tolerance() { return levels.tolerance/100; },
+    pace(target,flow,quiet=false) {
+      const limit = target * this.tolerance;
+      const state = !target ? 'hold' : flow < target-limit ? 'slow' : flow > target+limit ? 'fast' : 'right';
+      if (on('pace') && visible && running && levels.volume) {
+        const alert = !quiet && (state === 'slow' || state === 'fast');
+        chimes.update(audio,alert ? state : null,levels.volume);
+      }
+      return state;
+    },
+    cue(step,wait=false,quiet=false) {
+      if (step === previous) return;
+      previous = step;
+      chimes.reset();
+      if (!quiet) play(step === 'end',wait);
+    },
+    reset() {
+      run(false);
+      previous = null;
+      dialog?.close();
+    }
+  };
 }
