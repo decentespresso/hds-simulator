@@ -84,6 +84,8 @@ test('localhost relay security and routing', async context => {
     const html = await httpRequest(server);
     assert.match(html.body, /name="hds-control-api" content="\/api\/config"/);
     assert.match(html.headers['content-security-policy'], /frame-ancestors 'none'/);
+    assert.match(html.headers['content-security-policy'], /img-src 'self' data: blob:; font-src 'self' data:;/);
+    assert.match(html.headers['content-security-policy'], /script-src 'self' 'wasm-unsafe-eval';/);
     assert.match(html.body, new RegExp(`ws://127\\.0\\.0\\.1:${new URL(server.url).port}`));
     assert.equal(html.headers['cache-control'], 'no-store');
     assert.equal(html.headers['access-control-allow-origin'], undefined);

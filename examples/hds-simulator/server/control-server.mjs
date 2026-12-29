@@ -13,7 +13,7 @@ export async function startServer({ port = 18916, appRoot = defaultRoot, connect
   const root = await realpath(appRoot);
   const token = createToken();
   let actualPort;
-  const getCsp = () => `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:${actualPort} ws://localhost:${actualPort}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  const getCsp = () => `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:${actualPort} ws://localhost:${actualPort}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
   const getConfig = () => ({ protocolVersion: 1, wsUrl: `ws://127.0.0.1:${actualPort}/api/ws`, token });
 
   async function handle(request, response) {

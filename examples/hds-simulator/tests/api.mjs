@@ -141,6 +141,7 @@ try {
   assert.deepEqual(discoveredIds, domIds, 'Every interactive DOM control is discoverable through the API');
   checks++;
   check(described.clock.stepMs === 100 && described.clock.maxAdvanceMs === 86400000, 'Clock limits are discoverable');
+  check(!described.fields.some(control => control.id === 'button-feedback'), 'No experimental controls in the standard simulator');
   check(described.fields.find(control => control.id === 'pour-rate').value === 3 && (await current()).snapshot.controls.pourRate === 3, 'Default pour rate is 3 g/s');
   for (const id of ['weight-step-up', 'weight-step-down', 'pour-rate-step-up', 'pour-rate-step-down']) {
     check(described.buttons.some(control => control.id === id && control.enabled), `${id} is discoverable and enabled`);
@@ -263,6 +264,7 @@ try {
   for (const [method, params] of [
     ['field.set', { id: 'weight', value: 10000.1 }], ['field.set', { id: 'weight', value: '2' }],
     ['field.set', { id: 'weight', value: 0.15 }], ['field.set', { id: 'pour-rate', value: 1.5 }],
+    ['field.set', { id: 'button-feedback', value: 'icons' }],
     ['field.set', { id: 'weight', value: 1, extra: true }], ['field.set', { id: 'pour-rate', value: -1 }],
     ['field.set', { id: 'battery', value: 1.5 }], ['field.set', { id: 'scene', value: 'unknown' }],
     ['field.set', { id: 'prompt', value: 'A'.repeat(129) }], ['field.set', { id: 'prompt', value: 'caf\u00e9' }],
@@ -272,6 +274,7 @@ try {
     ['clock.pause', { extra: true }], ['state.get', { extra: true }], ['unknown.method', {}],
   ]) await noMutation(method, params);
 
+  check((await press('view-oled')).ui.view === 'oled', 'OLED view is controllable');
   check((await press('view-full')).ui.view === 'full', 'Full view is controllable');
   check((await press('view-detail')).ui.view === 'detail', 'Detail view is controllable');
   check((await press('clean-view')).ui.clean, 'Clean view is controllable');
@@ -282,6 +285,17 @@ try {
   check(!(await call('clock.pause')).ui.playing, 'Clock pause is explicit');
   check((await call('clock.resume')).ui.playing, 'Clock resume is explicit');
   await call('clock.pause');
+  await field('scene', 'drs');
+  check((await press('action-square')).snapshot.menu.rows[0] === 'Recipes', 'Enable DRS via the Square shortcut');
+  await press('action-square');
+  check((await press('action-circle')).snapshot.menu.index === 1, 'Circle shortcut previews the next recipe');
+  await press('action-square');
+  await press('action-square');
+  await step(650);
+  check((await press('follow-recipe')).snapshot.scale.following, 'Follow the selected recipe');
+  check((await press('follow-recipe')).snapshot.drs.step === 2, 'Advance to the next step');
+  check((await press('both')).snapshot.menu.panel === 'abort', 'Both buttons open the discard prompt');
+  await press('reset-defaults');
   check((await press('setup-boot')).snapshot.screen === 'boot', 'Setup boot is a GUI command');
   check((await step(1000)).snapshot.screen === 'setup', 'Setup message follows boot');
   check((await step(1000)).snapshot.screen === 'main', 'Setup boot enters Main');
@@ -330,6 +344,7 @@ try {
   await observer.call('subscribe', { instanceId });
   await field('scene', 'main');
   check((await call('button.down', { id: 'circle' })).snapshot.held.circle, 'Controller owns its held button');
+  await assert.rejects(observer.call('button.press', { instanceId, id: 'action-circle' }), error => error.code === -32011);
   await assert.rejects(observer.call('button.up', { instanceId, id: 'circle' }), error => error.code === -32011);
   check((await observer.call('state.get', { instanceId })).snapshot.held.circle, 'Another controller cannot release an owned button');
   const released = observer.notification('state.changed', params => params.instanceId === instanceId && !params.state?.snapshot.held.circle);

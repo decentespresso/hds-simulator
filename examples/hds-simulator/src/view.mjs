@@ -1,6 +1,8 @@
 import { setIcon } from './icons.mjs';
 import { menuIds } from './menus.mjs';
+import { firmware } from './integrations.mjs';
 import { updateNumberButtons } from './number-controls.mjs';
+import { presentScale } from './scale-view.mjs';
 
 const element = id => document.getElementById(id);
 const timecode = milliseconds => {
@@ -50,7 +52,6 @@ export function presentState(state) {
   element('net-weight').value = `${state.weight.toFixed(1)} g`;
   inputValue('weight', state.controls.grossWeight.toFixed(1));
   inputValue('pour-rate', state.controls.pourRate);
-  updateNumberButtons();
   element('pour-label').textContent = state.controls.pouring ? 'Stop pouring' : 'Start pouring';
   element('pour').classList.toggle('active', state.controls.pouring);
   element('tare').disabled = state.screen !== 'weighing';
@@ -83,19 +84,29 @@ export function presentState(state) {
   element('screen-label').textContent = label.toUpperCase();
   element('timer-reading').textContent = `${state.timerRunning ? 'Timer running' : 'Timer stopped'} / ${timecode(state.timerMs)}`;
   const selected = menu.rows[menu.selected] || '';
-  element('oled').setAttribute('aria-label', menuIds.includes(state.screen) ? `HDS ${category} menu, ${selected}` : `HDS ${state.screen}, ${state.weight.toFixed(1)} grams`);
+  const oledLabel = state.screen === 'batteryInfo' ? (
+    state.info.batteryPage === 0 ?
+      `HDS Bat. Info, battery health ${state.info.batteryHealth}%, charge level ${icons.batteryPercent}%` :
+      'HDS Bat. Info, true capacity and health after a full charge and discharge cycle'
+  ) :
+    menuIds.includes(state.screen) ? `HDS ${menu.title || category} menu, ${selected}` : `HDS ${state.screen}, ${state.weight.toFixed(1)} grams`;
+  element('oled').setAttribute('aria-label', oledLabel);
+  presentScale(state);
+  updateNumberButtons();
 }
 
 export function enableControls(metadata) {
   element('controls-fieldset').disabled = false;
   for (const id of ['play-pause', 'step', 'restart', 'scene', 'circle', 'square']) element(id).disabled = false;
-  element('renderer-version').textContent = `U8g2 ${metadata?.u8g2Version || '2.36.18'} / 1efca39`;
+  element('renderer-version').textContent = `U8g2 ${metadata?.u8g2Version || '2.36.18'} / ${firmware.revision}`;
 }
 
 export function setView(mode) {
-  const detail = mode === 'detail';
-  element('scale-window').classList.toggle('detail', detail);
-  for (const [id, selected] of [['view-detail', detail], ['view-full', !detail]]) {
+  element('scale-window').classList.toggle('detail', mode === 'detail');
+  element('scale-window').classList.toggle('oled-only', mode === 'oled');
+  for (const id of ['view-detail', 'view-full', 'view-oled']) {
+    if (!element(id)) continue;
+    const selected = id === 'view-' + mode;
     element(id).classList.toggle('selected', selected);
     element(id).setAttribute('aria-pressed', String(selected));
   }

@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createRenderer } from '../src/renderer.mjs';
+import { advance, createState, dispatch, snapshot } from '../src/state.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const metadata = JSON.parse(await readFile(new URL('../dist/renderer-meta.json', import.meta.url), 'utf8'));
+assert.equal(metadata.firmwareRelease, 'v3.2.0');
 const native = process.argv[2] ?? process.env.HDS_NATIVE_RENDERER;
 assert.ok(native, 'Build with --native, then pass its nativeExecutable as an argument or set HDS_NATIVE_RENDERER');
 assert.equal(metadata.nativeExecutable, undefined);
@@ -22,16 +24,16 @@ const renderer = await createRenderer({ wasmBinary });
 assert.equal(renderer.metadata.sourceCommit, metadata.sourceCommit);
 assert.equal(renderer.metadata.u8g2Version, '2.36.18');
 assert.deepEqual(renderer.metadata.simulatorCorrections, metadata.simulatorCorrections);
-assert.deepEqual(metadata.simulatorCorrections, ['usb-charging-icon-uses-actual-charging-state']);
+assert.deepEqual(metadata.simulatorCorrections, []);
 
 const base = {
   screen: 'weighing', now: 2000, weight: 0, timerMs: 0,
   settings: { screenFlipped: true, timeOnTop: false, autoSleep: true, requireHeartbeat: true },
   icons: { bleEnabled: true, bleConnected: true, wifiEnabled: false, batteryPercent: 75 },
   held: { circle: false, square: false },
-  info: { firmwareVersion: 'FW: 3.1.17', buildDate: 'Nov 20 2026', revision: '1efca39',
+  info: { firmwareVersion: 'FW: 3.2.0', buildDate: 'Dec 28 2026', revision: '4a4bafe',
     deviceName: 'hds-simulator', ssid: 'N/A', ip: '0.0.0.0', batteryVoltage: 3.8 },
-  menu: { rows: ['Exit', 'Scale', 'Connections', 'Display', 'Power', 'Info'], selected: 0 },
+  menu: { rows: ['Exit', 'Scale', 'Connections', 'SofronioDRS', 'Display', 'Power', 'Grind by weight', 'Info'], selected: 0 },
 };
 const fixtures = [];
 const add = (snapshot) => {
@@ -39,16 +41,138 @@ const add = (snapshot) => {
     fixtures.push({ ...base, ...snapshot, settings: { ...base.settings, ...snapshot.settings, screenFlipped } });
   }
 };
+function checkGuide(name, frame, expected) {
+  const upright = renderer.render(frame).reverse();
+  assert.equal(createHash('sha256').update(upright).digest('hex'), expected, `3.2.0 guide: ${name}.png`);
+  add(frame);
+}
+const booted = advance(createState(), 1000);
+const direct = { ...booted, icons: { ...booted.icons, bleEnabled: false },
+  settings: { ...booted.settings, integration: 'drs', targetEnabled: true } };
+checkGuide('setup', snapshot({ ...booted, screen: 'main', menu: { id: 'main', selected: 3 } }),
+  '0d9a7d934dbb5f47ecf48af36a472b3216fca60bcaa8e80d752c305eafa07a21');
+checkGuide('enable', snapshot(dispatch(booted, { type: 'jump', screen: 'drs' })),
+  '1d9f0ec6637fbb88485bcd6bd73631f1482bdeac4cd509f3dace61dca600ec90');
+const panelState = panel => ({ ...direct, screen: 'drs', menu: { id: 'drs', panel, selected: 0, index: 0 } });
+for (const [panel, expected] of Object.entries({
+  quick: '902f4a86fc4845e099bdb15f4fd325dd2cb7dde536d08711ce00b11fdcec2d64',
+  settings: '8cdb4300704a592da3188247a7799d0c6758905a7d4be35a36f1d5a84a51d98d',
+  espresso: '275f534c7ed1aca5a93de24986d6a3b5521a04166b3245c7a68dc6a3d8fcf211',
+  preview: '7e02ede7d5183183597ce9087ba6d0dd37bd8464f9e3776287784f3f6275e28b',
+})) checkGuide(panel, snapshot(panelState(panel === 'preview' ? 'recipes' : panel)), expected);
+const square = state => dispatch(dispatch(state, { type: 'buttonDown', name: 'square' }), { type: 'buttonUp', name: 'square' });
+const dose = dispatch(square(panelState('recipes')), { type: 'setWeight', value: 15 });
+checkGuide('dose', snapshot(dose), 'd61aa5ff2f23aa114e9868eb0e93b1da4031a9d6fe45ad273d6fb3891a378cc1');
+const pour = dispatch(advance(square(dose), 750), { type: 'followRecipe' });
+checkGuide('bloom', snapshot(advance(pour, 6000)), '6bd868f0ebc1516d5aa525aba852e7bdb53c4862bd566c4cce7dcc05def18928');
+checkGuide('pour', snapshot(advance(pour, 54000)), 'f5e7524af3320a484b4593345d73b367fadbb8effcf82b7b7f7d6447dc67354c');
+checkGuide('goal', { ...snapshot(direct), weight: 36, timerMs: 30000, timerRunning: true,
+  drs: { mode: 1, extraction: true, dose: 18, target: 36, first_drop_ms: 5000, flow: 1.2 } },
+  '185a2c47678ec25ae21dab6313f6fae5f9e8c8aa19ef559e2e6d35fc5998c1e2');
 for (const screen of ['boot', 'setup', 'weighing', 'main', 'scale', 'connections', 'display',
   'power', 'info', 'status', 'about', 'wifiStatus', 'batteryInfo', 'logo', 'logoSample', 'charging', 'off']) {
   add({ screen });
 }
+for (const mode of [0, 1]) {
+  const scale = { screen: 'sofronio', weight: 118, drs: { mode } };
+  const legacy = { ...scale, drs: { mode, subtract: true, container: 100 } };
+  add(scale);
+  add(legacy);
+  const frame = renderer.render({ ...base, ...scale });
+  assert.deepEqual(renderer.render({ ...base, ...legacy }), frame, 'Ignore old container settings');
+  assert.notDeepEqual(renderer.render({ ...base, ...scale, weight: 18 }), frame, 'Show the full weight');
+  const manual = { screen:'sofronio', weight:mode ? 18.3 : 143.5, timerMs:mode ? 14000 : 89000,
+    timerRunning:true, drs:{mode, extraction:true, dose:mode ? 18 : 16, flow:mode ? 1.3 : 4.2,
+      target:mode ? 36 : 0, first_drop_ms:mode ? 3200 : null} };
+  add(manual);
+  add({...manual,weight:0,timerRunning:false,timerMs:0,drs:{...manual.drs,start:mode ? 3 : 2,first_drop_ms:null}});
+  add({...manual,timerRunning:false,drs:{...manual.drs,result:{
+    weight_g:manual.weight,ratio:manual.weight/manual.drs.dose,average_flow_g_s:1.29,peak_flow_g_s:2.4}}});
+  const live = renderer.render({...base,...manual});
+  const ink = (x,y,width,height) => Array.from({length:height},(_,i) =>
+    live.subarray((y+i)*128+x,(y+i)*128+x+width).some(Boolean)).some(Boolean);
+  for (const [y,h] of [[17,16],[38,9],[52,9]]) {
+    assert.ok(ink(4,y,48,h) && ink(78,y,46,h),'Manual OLED readings on both sides');
+    assert.ok(!ink(0,y,4,h) && !ink(124,y,4,h),'Manual OLED margins');
+  }
+  if (mode) {
+    for (const weight of [34.8,36.1]) add({...manual,weight});
+    const beforeDrop = renderer.render({...base,...manual,drs:{...manual.drs,first_drop_ms:null}});
+    for (let y=38; y<=46; y++) assert.ok(!beforeDrop.subarray(y*128,y*128+60).some(Boolean),'No premature ratio');
+  }
+}
+const headerPixels = (frame, left, right) => frame.slice(0, 16 * 128).filter((_, i) => i % 128 >= left && i % 128 < right);
+const both = { ...base.icons, wifiEnabled:true, wifiConnected:true };
+for (const icons of [both, base.icons, { ...both, bleEnabled:false }, { usbPresent:true, charging:true },
+  { ...both, bleConnected:false, wifiConnected:false, batteryPercent:0 }]) {
+  for (const now of [0, 1500, 2500]) {
+    const scale = { ...base, screen:'sofronio', icons, now };
+    const manual = renderer.render(scale);
+    const status = headerPixels(manual, 92, 128);
+    if (icons === both) {
+      for (const [left,right] of [[96,104],[109,114],[121,128]]) {
+        assert.ok(headerPixels(manual, left, right).some(Boolean), 'Missing status icon at ' + left);
+      }
+    }
+    for (const guide of [1,5,7]) {
+      const recipe = { ...scale, drs:{ guide, count:9, doseDg:150, cue:'Swirl gently, then leave the bed alone' } };
+      add(recipe);
+      const frame = renderer.render(recipe);
+      assert.deepEqual(headerPixels(frame, 92, 128), status, 'Recipe cues must leave the manual status area intact');
+      assert.ok(headerPixels(frame, 4, 12).some(Boolean), 'Recipe cue should start at the left margin');
+    }
+  }
+}
+for (const [weight, fraction] of [[199.9, 0], [200, 0], [212, 0.24], [225, 0.5]]) {
+  const pour = { screen: 'sofronio', weight, timerMs: 112000, drs: {
+    extraction: true, guide: 4, step: 9, count: 9, remaining: 8000, previousTargetDg: 2000, targetDg: 2500
+  } };
+  add(pour);
+  const frame = renderer.render({ ...base, ...pour });
+  const row = y => frame.subarray(y * 128 + 4, y * 128 + 94);
+  const width = row(49).indexOf(0);
+  assert.ok(width >= 80, 'Missing pour track');
+  assert.equal(row(48).indexOf(0), Math.round(fraction * width), 'Progress within the 200-250 g pour');
+  assert.ok(row(59).some(Boolean), 'The final pour previews Let drain under the progress track');
+}
+for (const batteryPercent of [0, 90, 100]) {
+  add({ screen: 'batteryInfo', icons: { ...base.icons, batteryPercent }, info: { ...base.info, batteryHealth: 94 } });
+}
+add({ screen: 'batteryInfo', info: { ...base.info, batteryPage: 1 } });
+const statusFrames = [booted, dispatch(booted, { type: 'setWifi', enabled: true }),
+  dispatch(booted, { type: 'setWifi', enabled: true, connected: true })].map(state => {
+  const frame = snapshot({ ...state, screen: 'wifiStatus' });
+  add(frame);
+  return renderer.render(frame).reverse();
+});
+for (const [top, bottom] of [[0, 12], [12, 24], [24, 36]]) {
+  const rows = statusFrames.map(frame => frame.slice(top * 128, bottom * 128).join(''));
+  assert.equal(new Set(rows).size, 3, 'WiFi Status distinguishes Idle, Setup AP and Connected on each row');
+}
+const grinder = advance(createState({ integration: 'grinder' }), 1000);
+const grinderFrame = snapshot(grinder);
+add(grinderFrame);
+add({ ...grinderFrame, screen: 'status' });
+const statusLine = frame => renderer.render(frame).reverse().slice(56 * 128);
+assert.notDeepEqual(statusLine(grinderFrame), statusLine(snapshot(booted)), 'Grinder status on the weighing screen');
+const editorFrames = ['plug','grinderTarget','maxRate','safety','zeroRange'].map((field, i) => {
+  const state = dispatch(grinder, { type:'jump', screen:'grinder' });
+  const editor = square({ ...state, menu:{ ...state.menu, selected:i + 2 } });
+  assert.equal(editor.menu.edit, field);
+  const frame = snapshot(editor);
+  add(frame);
+  return renderer.render(frame).reverse().slice(0, 12 * 128).join('');
+});
+assert.equal(new Set(editorFrames).size, 5, 'Each grinder editor has its own heading');
+add({ timerMs: 10001000 });
+assert.notDeepEqual(renderer.render({ ...base, timerMs: 10000000 }), renderer.render({ ...base, timerMs: 10001000 }),
+  'The 3.2.0 weighing frame keeps the last digit on long timers');
 for (const weight of [-1000, -999.9, -0.1, 0, 0.1, 9.9, 10, 99.9, 100, 999.9, 1000, 1500, 1500.1]) {
   for (const timerMs of [0, 1000, 123000]) {
     for (const timeOnTop of [false, true]) add({ weight, timerMs, settings: { timeOnTop } });
   }
 }
-for (const selected of [0, 1, 3, 4, 5]) add({ screen: 'main', menu: { ...base.menu, selected } });
+for (const selected of base.menu.rows.keys()) add({ screen: 'main', menu: { ...base.menu, selected } });
 for (const now of [0, 499, 500, 999, 1000, 1500, 0xffffff00]) {
   add({ now, icons: { ...base.icons, bleConnected: false, batteryPercent: 0 } });
   add({ now, icons: { ...base.icons, wifiEnabled: true, wifiConnected: false } });
@@ -62,14 +186,13 @@ add({ tareUntil: 2400 });
 add({ shutdownUntil: 5000 });
 add({ screen: 'main', feedback: { text: 'Timer Top', text2: 'ON', until: 3000 } });
 add({ screen: 'main', feedback: { text: 'A very long feedback label', text2: '', until: 3000 } });
-const promptTimes = [0, 1000, 1019, 1020, 1038, 1039, 2000, 2442, 2443, 3442, 3443];
-for (const now of promptTimes) {
+for (const now of [0, 999, 1000, 1019, 1020, 1600, 2442, 2443, 3442, 3443]) {
   add({ now, prompt: { visible: true, startedAt: 0, text: 'Carpano Antica Sweet Vermouth: 31g' } });
 }
 add({ prompt: { visible: true, startedAt: 0, text: 'Add Gin: 35g' } });
 add({ prompt: { visible: true, startedAt: 0, text: 'M'.repeat(128) } });
 for (const offset of [0.25, 123456.75, 0xfffffe00 + 0.25]) {
-  for (const elapsed of promptTimes) {
+  for (const elapsed of [0, 1019, 1020, 1600, 2443, 3442, 3443]) {
     add({ now: offset + elapsed, timerMs: 123456.75,
       prompt: { visible: true, startedAt: offset, text: 'Carpano Antica Sweet Vermouth: 31g' } });
   }
@@ -95,16 +218,6 @@ for (const screen of ['main', 'scale', 'connections', 'display', 'power', 'info'
   'about', 'wifiStatus', 'logo', 'logoSample']) {
   unchangedMenus.push({ index: fixtures.length, screen });
   for (const charging of [false, true]) add({ screen, icons: { ...base.icons, usbPresent: true, charging } });
-}
-const menuIndicatorCases = [
-  { screen: 'main', indicators: true },
-  { screen: 'display', indicators: true, feedback: { text: 'A very long feedback label', text2: '', until: 3000 } },
-  { screen: 'main', indicators: false, feedback: { text: 'Exit Menu', until: 3000 } },
-  ...['status', 'about', 'wifiStatus', 'batteryInfo', 'logo', 'logoSample'].map(screen => ({ screen, indicators: false })),
-];
-const heldCases = [{ circle: true }, { square: true }, { circle: true, square: true }];
-for (const { indicators, ...frame } of menuIndicatorCases) {
-  for (const held of heldCases) add({ ...frame, held });
 }
 
 const nativeResult = spawnSync(native, [], {
@@ -149,31 +262,15 @@ for (const fixture of unchangedMenus) {
       `Charging control must not add or replace menu icons: ${fixture.screen}, rotation ${rotation}`);
   }
 }
-for (const { indicators, ...frame } of menuIndicatorCases) {
-  for (const screenFlipped of [true, false]) {
-    const unheld = { ...base, ...frame, settings: { ...base.settings, screenFlipped } };
-    const original = renderer.render(unheld);
-    for (const held of heldCases) {
-      const expected = original.map((pixel, index) => {
-        const x = screenFlipped ? index % 128 : 127 - index % 128;
-        return pixel ^ (indicators && (held.circle && x < 12 || held.square && x >= 115 && x < 127) ? 1 : 0);
-      });
-      assert.deepEqual(renderer.render({ ...unheld, held }), expected, `Held feedback: ${frame.screen}, ${JSON.stringify(held)}, flip ${screenFlipped}`);
-      assert.deepEqual(renderer.render(unheld), original, `Released feedback: ${frame.screen}, flip ${screenFlipped}`);
-    }
-  }
-}
 const promptAt = now => renderer.render({ ...base, now,
   prompt: { visible: true, startedAt: 0, text: 'Carpano Antica Sweet Vermouth: 31g' } });
 assert.deepEqual(promptAt(0), promptAt(1019));
-assert.notDeepEqual(promptAt(1019), promptAt(1020));
-assert.deepEqual(promptAt(1020), promptAt(1038));
-assert.notDeepEqual(promptAt(1038), promptAt(1039));
+assert.notDeepEqual(promptAt(0), promptAt(1020));
 assert.notDeepEqual(promptAt(2442), promptAt(2443));
 assert.deepEqual(promptAt(2443), promptAt(3442));
 assert.deepEqual(promptAt(0), promptAt(3443));
 for (const offset of [0.25, 123456.75, 0xfffffe00 + 0.25]) {
-  for (const elapsed of promptTimes) {
+  for (const elapsed of [0, 1019, 1020, 1600, 2443, 3442, 3443]) {
     const snapshot = { ...base, now: offset + elapsed,
       prompt: { visible: true, startedAt: offset, text: 'Carpano Antica Sweet Vermouth: 31g' } };
     assert.deepEqual(renderer.render(snapshot), promptAt(elapsed), `Fractional clock offset ${offset}, elapsed ${elapsed}`);
@@ -194,4 +291,4 @@ for (const now of [-1, NaN, Infinity, '1600.25']) {
 }
 assert.throws(() => renderer.render({ text: 'x'.repeat(16385) }), RangeError);
 console.log(`Native/WASM parity passed for ${fixtures.length} frames across firmware screens, weights, timing, icons, feedback, and both rotations`);
-console.log(`USB charging-icon correction passed for ${batteryCases.length * 2} SOC/blink/rotation cases; ${unchangedMenus.length * 2} menu frames unchanged`);
+console.log(`USB charging-icon checks passed for ${batteryCases.length * 2} SOC/blink/rotation cases; ${unchangedMenus.length * 2} menu frames unchanged`);

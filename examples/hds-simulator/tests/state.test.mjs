@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { advance, createState, defaults, dispatch, menuRows, readSettings, saveSettings, snapshot } from "../src/state.mjs";
 import { SETTINGS_KEY, validateSettings } from "../src/storage.mjs";
+import { integrationDefaults } from "../src/integrations.mjs";
 
 const event = (state, type, values = {}) => dispatch(state, { type, ...values });
 const ready = (settings) => advance(createState(settings), 1000);
@@ -11,7 +12,7 @@ const hold = (state, name, duration = 900) => event(advance(event(state, "button
 const jump = (state, screen) => event(state, "jump", { screen });
 const row = (state, index) => Array.from({ length: index }, () => 0).reduce((current) => tap(current, "circle"), state);
 
-test("standard USB reset boots for one second, with firmware defaults and no gauge rows", () => {
+test("standard USB reset boots with 3.2.0 defaults and the fuel gauge's Battery Protect row", () => {
   const initial = createState();
   assert.equal(initial.screen, "boot");
   assert.equal(advance(initial, 999).screen, "boot");
@@ -22,14 +23,14 @@ test("standard USB reset boots for one second, with firmware defaults and no gau
   assert.equal(frame.icons.usbPresent, true);
   assert.equal(frame.icons.bleEnabled, true);
   assert.equal(frame.icons.wifiEnabled, false);
-  assert.equal(frame.info.firmwareVersion, "FW: 3.1.17");
-  assert.equal(frame.info.buildDate, "Nov 20 2026");
-  assert.equal(frame.info.revision, "1efca39");
   assert.equal(frame.controls.grossWeight, 0);
   assert.equal(frame.controls.pourRate, 3);
   assert.equal(frame.timerMs, 0);
   assert.equal(frame.timerRunning, false);
-  assert.deepEqual(menuRows(jump(state, "power")), ["Back", "Auto Sleep x", "Quick Boot o", "WakeOnWeight o"]);
+  assert.equal(frame.info.firmwareVersion, "FW: 3.2.0");
+  assert.equal(frame.info.revision, "4a4bafe");
+  assert.deepEqual(menuRows(jump(state, "power")), ["Back", "Auto Sleep x", "Quick Boot o", "WakeOnWeight o", "Battery Protect o"]);
+  assert.equal(tap(row(jump(state,"power"),4),"square").settings.batteryProtect,true);
   assert.deepEqual(menuRows(jump(state, "display")), ["Back", "Flip Screen o", "Top: Weight", "App Text o", "Show Logo"]);
 });
 
@@ -56,13 +57,25 @@ test("USB chord opens Main at 500ms, while battery-only holds do not", () => {
   assert.equal(advance(both(event(ready(), "setUsb", { present: false })), 1500).screen, "weighing");
 });
 
+test("USB changes during a two-button gesture preserve standby setup and cancel a disallowed weighing gesture", () => {
+  const both = state => event(event(state, "buttonDown", { name: "circle" }), "buttonDown", { name: "square" });
+  const unplugged = event(advance(both(ready()), 200), "setUsb", { present: false });
+  assert.equal(unplugged.chordAt, null);
+  assert.equal(advance(unplugged, 1500).screen, "weighing");
+  const off = tap(tap(event(ready(), "setUsb", { present: false }), "circle"), "circle");
+  const plugged = event(advance(both(off), 200), "setUsb", { present: true });
+  assert.equal(plugged.screen, "charging");
+  assert.equal(advance(plugged, 1000).screen, "main");
+  assert.equal(event(plugged, "setUsb", { present: false }).screen, "off");
+});
+
 test("menu navigation acts on release, wraps, and holds suppress release", () => {
   const main = jump(ready(), "main");
   const down = event(main, "buttonDown", { name: "circle" });
   assert.equal(down.menu.selected, 0);
   assert.equal(event(down, "buttonUp", { name: "circle" }).menu.selected, 1);
   const previous = hold(main, "circle");
-  assert.equal(previous.menu.selected, 5);
+  assert.equal(previous.menu.selected, 7);
   assert.equal(previous.screen, "main");
   const scale = tap(row(main, 1), "square");
   assert.equal(scale.screen, "scale");
@@ -75,10 +88,110 @@ test("menu navigation acts on release, wraps, and holds suppress release", () =>
   assert.equal(advance(exiting, 1000).screen, "weighing");
 });
 
+test("stock 3.2.0 menus include DRS and Grind by weight and keep integration settings exclusive", () => {
+  const main = jump(ready(), "main");
+  assert.deepEqual(menuRows(main), ["Exit","Scale","Connections","SofronioDRS","Display","Power","Grind by weight","Info"]);
+  const drs = tap(row(main, 3), "square");
+  assert.deepEqual(menuRows(drs), ["Enable DRS","Back"]);
+  const active = tap(drs,"square");
+  assert.deepEqual(menuRows(active), ["Recipes","Pour over","Espresso","Settings","Back"]);
+  const settings = tap(row(active,3),"square");
+  const api = tap(settings,"square");
+  assert.deepEqual(menuRows(api), ["API   BLE","Startup  Last used","DRS   On","Back"]);
+  const parent = hold(hold(api,"square"),"square");
+  assert.equal(parent.screen,"main");
+  assert.equal(parent.menu.selected,3);
+  const grinder = tap(row(jump(parent, "grinder"),1),"square");
+  assert.equal(grinder.settings.integration,"grinder");
+  assert.equal(menuRows(jump(grinder,"drs"))[0],"Enable DRS");
+  assert.equal(menuRows(grinder)[4],"Max Rate");
+  const rate = tap(row(grinder,3),"square");
+  assert.equal(menuRows(rate)[3],"6.0 g/s Save");
+  const faster = tap(row(tap(row(rate,2),"square"),1),"square");
+  assert.equal(faster.settings.maxRate,61);
+  assert.equal(faster.settings.safety,20);
+  const editor = tap(row(grinder,2),"square");
+  const increase = tap(row(editor,2),"square");
+  assert.equal(menuRows(increase)[3],"15.1g Save");
+  assert.equal(increase.settings.grinderTarget,150);
+  const saved = tap(row(increase,1),"square");
+  assert.equal(menuRows(saved)[3],"Target: 15.1g");
+  assert.deepEqual(validateSettings(saved.settings), saved.settings);
+  assert.equal(validateSettings({grinderTarget:100,safety:99}).safety,20);
+});
+
+test("the grinder uses simulated BLE plugs and applies changes only after Save", () => {
+  const selectPlug = (state) => tap(row(jump(state, "grinder"), 2), "square");
+  assert.equal(selectPlug(ready()).feedback.text, "Enable Mode");
+  const state = ready({ integration: "grinder" });
+  assert.equal(selectPlug(event(state, "setBle", { enabled: false })).feedback.text, "BLE Off");
+  const picker = selectPlug(state);
+  assert.deepEqual(menuRows(picker), ["Back", "Demo plug"]);
+  const picked = tap(row(picker, 1), "square");
+  assert.equal(picked.settings.plug, true);
+  assert.equal(picked.feedback.text, "Plug Selected");
+  const rate = tap(row(picked, 2), "square");
+  const down = event(row(rate, 2), "buttonDown", { name: "square" });
+  assert.equal(advance(down, 649).menu.draft, 60);
+  assert.equal(advance(down, 650).menu.draft, 70);
+  const up = event(advance(down, 1150), "buttonUp", { name: "square" });
+  assert.equal(up.menu.draft, 90);
+  assert.equal(up.settings.maxRate, 60);
+  const saved = tap(row(up, 1), "square");
+  assert.equal(saved.settings.maxRate, 90);
+  assert.equal(saved.feedback.text, "Max Rate Saved");
+  assert.equal(saved.menu.selected, 4);
+});
+
 test("default pouring adds three grams per simulated second", () => {
   const pouring = event(ready(), "togglePour");
   assert.equal(snapshot(advance(pouring, 2000)).weight, 6);
   assert.equal(createState().pourRate, 3);
+});
+
+test("setup menus page four rows without changing navigation or wraparound", () => {
+  for (const id of ["main", "scale", "connections", "drs", "display", "power", "grinder", "info"]) {
+    let state = jump(ready(), id);
+    const rows = menuRows(state);
+    for (let selected = 0; selected < rows.length; selected++) {
+      const frame = snapshot(state);
+      assert.equal(frame.menu.selected, selected, id);
+      assert.equal(frame.menu.page, Math.floor(selected / 4) + 1, `${id}, row ${selected}`);
+      assert.equal(frame.menu.totalPages, Math.ceil(rows.length / 4), id);
+      assert.deepEqual(frame.menu.rows, rows, id);
+      state = tap(state, "circle");
+    }
+    assert.equal(snapshot(state).menu.page, 1, `${id} wraps to first page`);
+    const previous = snapshot(hold(state, "circle"));
+    assert.equal(previous.menu.selected, rows.length - 1, `${id} holds back to last row`);
+    assert.equal(previous.menu.page, Math.ceil(rows.length / 4), `${id} holds back to last page`);
+  }
+});
+
+test("WakeOnWeight labels preserve all saved setting values", () => {
+  for (const [wakeOnWeight, suffix] of ["o", "2", "3", "4"].entries()) {
+    const state = jump(ready({ ...defaults, wakeOnWeight }), "power");
+    assert.equal(menuRows(state)[3], `WakeOnWeight ${suffix}`);
+    assert.equal(snapshot(state).settings.wakeOnWeight, wakeOnWeight);
+  }
+});
+
+test("settings saved by 3.1.17 keep their values and do not opt users into integrations", () => {
+  const previous = {
+    screenFlipped: true, timeOnTop: true, appTextEnabled: true, wifiOnBoot: true,
+    requireHeartbeat: false, bleButtons: true, autoSleep: false, quickBoot: true,
+    tapTare: true, tapTimer: true, driftCompensation: 0.075, wakeOnWeight: 3,
+  };
+  let saved = JSON.stringify({ version: 1, settings: previous });
+  const storage = {
+    getItem(key) { assert.equal(key, SETTINGS_KEY); return saved; },
+    setItem(key, value) { assert.equal(key, SETTINGS_KEY); saved = value; },
+  };
+  const expected = { ...defaults, ...previous };
+  assert.deepEqual(readSettings(storage), expected);
+  assert.equal(ready(readSettings(storage)).settings.integration, "none");
+  assert.ok(saveSettings({ ...expected, batteryProtect: true }, storage));
+  assert.deepEqual(readSettings(storage), { ...expected, batteryProtect: true });
 });
 
 test("gross weight, tare and pouring use the simulation clock without mutating previous state", () => {
@@ -250,18 +363,39 @@ test("WiFi boot changes take effect on simulated restart when leaving the menu",
   const boot = advance(exit, 1000);
   assert.equal(boot.screen, "boot");
   assert.equal(boot.icons.wifiEnabled, true);
+  assert.equal(boot.info.wifiMode, "AP");
+  assert.equal(boot.info.ssid, "DecentScale");
+  assert.equal(boot.info.ip, "192.168.1.1");
   assert.equal(advance(boot, 1000).screen, "weighing");
 });
 
-test("information pages swallow Circle, Square dismisses, legacy Battery Info exits on Circle", () => {
+test("WiFi Status distinguishes a setup access point from an idle or connected station", () => {
+  const idle = ready();
+  const ap = event(idle, "setWifi", { enabled: true });
+  const connected = event(ap, "setWifi", { connected: true });
+  assert.equal(connected.info.ssid, "Simulator WiFi");
+  assert.equal(connected.info.wifiMode, "Conn");
+  assert.equal(event(connected, "setWifi", { connected: false }).info.ip, ap.info.ip);
+  assert.equal(event(ap, "setWifi", { enabled: false }).info.ssid, idle.info.ssid);
+});
+
+test("information pages dismiss with Square, and Battery Info follows its two-page controls", () => {
   const status = tap(row(jump(ready(), "info"), 1), "square");
   assert.equal(status.screen, "status");
   assert.equal(tap(status, "circle").screen, "status");
   assert.equal(hold(status, "square").screen, "info");
   const battery = tap(row(jump(ready(), "info"), 3), "square");
   assert.equal(battery.screen, "batteryInfo");
-  assert.equal(tap(battery, "square").screen, "batteryInfo");
-  assert.equal(tap(battery, "circle").screen, "info");
+  assert.equal(battery.info.batteryPage, 0);
+  const secondPage = tap(battery, "square");
+  assert.equal(secondPage.screen, "batteryInfo");
+  assert.equal(secondPage.info.batteryPage, 1);
+  assert.equal(tap(secondPage, "square").info.batteryPage, 0);
+  const firstPage = tap(secondPage, "circle");
+  assert.equal(firstPage.screen, "batteryInfo");
+  assert.equal(firstPage.info.batteryPage, 0);
+  assert.equal(tap(firstPage, "circle").screen, "info");
+  assert.equal(tap(row(jump(secondPage, "info"), 3), "square").info.batteryPage, 0);
   const logo = tap(row(jump(ready(), "display"), 4), "square");
   const back = tap(logo, "square");
   assert.equal(tap(back, "square").screen, "logoSample");
@@ -324,6 +458,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
     ["bleButtons", "KEY_BTN_CONN", "b_btnFuncWhileConnected"],
     ["autoSleep", "KEY_AUTO_SLEEP", "b_autoSleep"],
     ["quickBoot", "KEY_QUICK_BOOT", "b_quickBoot"],
+    ["batteryProtect", "KEY_BAT_PROTECT", "b_batteryProtect"],
     ["tapTare", "KEY_TAP_TARE", "b_tapTareEnabled"],
     ["tapTimer", "KEY_TAP_TIMER", "b_tapTimerEnabled"],
     ["driftCompensation", "KEY_DRIFT_MAX", "f_maxDriftCompensation"],
@@ -335,7 +470,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
     assert.ok(match, firmwareKey);
     return [key, match[1] === "true" ? true : match[1] === "false" ? false : Number(match[1].replace(/f$/, ""))];
   }));
-  assert.deepEqual(defaults, settings);
+  assert.deepEqual(defaults, { ...settings, ...integrationDefaults });
   const declarations = new Map([...source.matchAll(/^const Menu (menu\w+) = \{\s*("[^"]*"|menu\w+),/gm)]
     .map((match) => [match[1], match[2]]));
   const labels = new Map([...source.matchAll(/^char (menu\w+)\[[^\]]*\] = ("[^"]*");/gm)]
@@ -347,12 +482,13 @@ test("standard menu rows and settings defaults match firmware declarations and v
     "#if HDS_FEATURE_WIFI": true,
     "#if HDS_FEATURE_PULL_OTA": true,
     "#if HDS_FEATURE_WIFI && HDS_FEATURE_PULL_OTA": true,
-    "#if HDS_ENABLE_GRINDER": false,
+    "#if HDS_ENABLE_GRINDER": true,
+    "#if HDS_ENABLE_HDS_DRS": true,
     "#if HDS_ENABLE_ENERGY_MENU": false,
     "#ifdef ADS1232ADC": true,
     "#ifdef BUZZER": false,
   };
-  for (const id of ["main", "scale", "connections", "display", "power", "info"]) {
+  for (const id of ["main", "scale", "connections", "display", "power", "grinder", "info"]) {
     const body = source.match(new RegExp(`const Menu \\*const ${id}Menu\\[\\] = \\{([\\s\\S]*?)\\};`))[1];
     const visible = body.split("\n").reduce((result, line) => {
       const directive = line.trim();
@@ -365,8 +501,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
       return result.stack.at(-1) ? { ...result, lines: [...result.lines, line] } : result;
     }, { stack: [true], lines: [] });
     assert.equal(visible.stack.length, 1);
-    const omitted = id === "connections" ? source.match(/return getMenuSize\(connectionsMenu\) - \(customBuildRelinkAvailable\(\) \? 0 : (\d+)\);/)[1] :
-      id === "power" ? source.match(/return getMenuSize\(powerMenu\) - \(b_hasFuelGauge \? 0 : (\d+)\);/)[1] : 0;
+    const omitted = id === "connections" ? source.match(/return getMenuSize\(connectionsMenu\) - \(customBuildRelinkAvailable\(\) \? 0 : (\d+)\);/)[1] : 0;
     const pointers = [...visible.lines.join("\n").matchAll(/&(menu\w+)/g)];
     const rows = (omitted ? pointers.slice(0, -Number(omitted)) : pointers).map((match) => {
       const name = declarations.get(match[1]);
@@ -376,6 +511,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
       assert.equal(typeof label, "string", name);
       const toggle = toggles.get(name);
       if (!toggle) return label;
+      if (name === "menuGrinderEnabledLabel") return label;
       const link = settingLinks.find(([, , variable]) => variable === toggle);
       assert.ok(link, toggle);
       return label.slice(0, -1) + (settings[link[0]] ? "x" : "o");

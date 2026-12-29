@@ -20,18 +20,21 @@ bool b_negativeWeight = false, b_timeOnTop = false, b_screenFlipped = false;
 bool b_ble_enabled = false, b_is_charging = false, b_wifiEnabled = false;
 bool b_wifiOnBoot = false, b_btnFuncWhileConnected = false, b_requireHeartBeat = true;
 bool b_autoSleep = true, b_quickBoot = false, b_heartBeatIcon = false;
-bool b_hasFuelGauge = false, b_showStatusData = false, b_showWifiData = false;
+constexpr bool b_hasFuelGauge = true;
+bool b_showStatusData = false, b_showWifiData = false;
 bool b_showAbout = false, b_showLogo = false, b_showNumber = false;
 bool b_shutdownFailBle = false;
-int i_weightInt = 0, i_weightFirstDecimal = 0;
 float f_displayedValue = 0, f_batteryVoltage = 3.8f, f_maxDriftCompensation = .05f;
 unsigned long t_tareStatus = 0, t_shutdownFailBle = 0, t_menuExitTime = 0;
 unsigned long t_oled_refresh = 0;
-constexpr int BUTTON_CIRCLE = 1, BUTTON_SQUARE = 2, USB_DET = 3, LOW = 0;
+constexpr int BUTTON_CIRCLE = 1, BUTTON_SQUARE = 2, USB_DET = 3, BATTERY_CHARGING = 4, LOW = 0;
 constexpr int WIFI_STA = 1, WIFI_AP = 2, WL_CONNECTED = 3;
 constexpr int KEY_SCREEN_FLIP = 1;
 struct { unsigned long batterySampleSequence = 1; } powerCadence;
-struct { unsigned long elapsed() { return simTimerSeconds; } } stopWatch;
+struct {
+  unsigned long elapsed() { return simTimerSeconds; }
+  bool isRunning() { return input["timerRunning"] | false; }
+} stopWatch;
 String actionMessage = "Default", actionMessage2 = "Default";
 unsigned long t_actionMessage = 0, lastMenuFrameRender = 0;
 int t_actionMessageDelay = 0;
@@ -43,17 +46,39 @@ std::vector<Menu> menuEntries;
 std::vector<const Menu *> menuPointers;
 const Menu *const *currentMenu = nullptr;
 const Menu *currentSelection = nullptr;
-char minsec[10] = {};
+struct { bool enabled; float targetGrams; } grinderSettings;
+struct {
+  const uint8_t discoveredCount = 1;
+  struct { const char *mac; } discovered[1] = {{"Demo plug"}};
+  const char *status = "";
+  bool state = false;
+} grinderRuntime{};
+
+const char *grinderStateText(bool selected) {
+  return !b_ble_enabled ? "BLE off" : selected ? "idle" : "plug wait";
+}
+
+void grinderShortStatus(char *output, size_t size) {
+  std::snprintf(output, size, "Gr:%s", grinderStateText(grinderRuntime.state));
+}
 
 unsigned long millis() { return simNow; }
 int digitalRead(int pin) {
-  return (pin == BUTTON_CIRCLE ? simCircle : pin == BUTTON_SQUARE ? simSquare : simUsb) ? LOW : 1;
+  return (pin == BUTTON_CIRCLE ? simCircle : pin == BUTTON_SQUARE ? simSquare :
+          pin == USB_DET ? simUsb : pin == BATTERY_CHARGING && simUsb && simCharging) ? LOW : 1;
 }
 int batteryPercent() { return simBatteryPercent; }
 bool bleHasLiveClient() { return simBleConnected; }
 bool fuelGaugeCharging() { return simCharging; }
 bool fuelGaugeUsbPlugged() { return simUsb; }
-FuelGaugeReading fuelGaugeReading() { return {}; }
+FuelGaugeReading fuelGaugeReading() {
+  const float voltage = std::isfinite(f_batteryVoltage) ? std::clamp(f_batteryVoltage, 0.0f, 10.0f) : 0.0f;
+  const auto voltageMv = static_cast<unsigned>(std::lround(voltage * 1000.0f));
+  const auto charge = static_cast<unsigned>(simBatteryPercent);
+  const auto health = static_cast<unsigned>(std::clamp(input["info"]["batteryHealth"] | 94, 0, 100));
+  constexpr unsigned fullCapacity = 1275;
+  return {true, voltageMv, 3034, 0, 0, fullCapacity * charge / 100, fullCapacity, health, charge};
+}
 bool storageGetBool(int, bool) { return b_screenFlipped; }
 void invalidateEnergyOledFrame() {}
 void processMenuInfoPageExit() {}
@@ -69,27 +94,21 @@ struct {
   int getMode() { return simWifiMode == "AP" ? WIFI_AP : WIFI_STA; }
   String SSID() { return simSsid; }
   NativeIp localIP() { return {}; }
+  String softAPSSID() { return simSsid; }
+  NativeIp softAPIP() { return {}; }
 } WiFi;
 
 #define V8_1
 #define HDS_FEATURE_WIFI 1
-#define HDS_ENABLE_GRINDER 0
+#define HDS_ENABLE_GRINDER 1
 #define HDS_ENABLE_ENERGY_MENU 0
 #define FIRMWARE_VER simVersion.c_str()
 #define LINE3 simDate.c_str()
 #define GIT_REV simRevision.c_str()
 #include "production.inc"
+#include "stock_oled.inc"
 
 void NativeDisplay::drawXBM(int x, int y, int width, int height, const uint8_t *bitmap) {
-  if (bitmap == image_battery_charging && !(simUsb && simCharging)) {
-    const int bucket = EnergyRuntimePolicy::batteryDisplayBucket(simBatteryPercent);
-    if (bucket == 0 && !((simNow / 500) & 1)) return;
-    const uint8_t *const batteryIcons[] = {
-      image_battery_0, image_battery_1, image_battery_2, image_battery_3, image_battery_4
-    };
-    bitmap = batteryIcons[bucket];
-    ++y;
-  }
   u8g2_DrawXBM(&display, x, y, width, height, bitmap);
 }
 
@@ -128,6 +147,9 @@ void configureSnapshot() {
   b_autoSleep = settings["autoSleep"] | true;
   b_quickBoot = settings["quickBoot"] | false;
   f_maxDriftCompensation = settings["driftCompensation"] | .05f;
+  grinderSettings.enabled = readText(settings["integration"]) == "grinder";
+  grinderSettings.targetGrams = (settings["grinderTarget"] | 150) / 10.0f;
+  grinderRuntime.state = settings["plug"] | false;
   b_ble_enabled = icons["bleEnabled"] | false;
   b_wifiEnabled = icons["wifiEnabled"] | false;
   simBleConnected = icons["bleConnected"] | false;
@@ -138,9 +160,9 @@ void configureSnapshot() {
   simBatteryPercent = std::clamp(icons["batteryPercent"] | 75, 0, 100);
   simCircle = root["held"]["circle"] | false;
   simSquare = root["held"]["square"] | false;
-  simVersion = readText(info["firmwareVersion"], "FW: 3.1.17");
-  simDate = readText(info["buildDate"], "Nov 20 2026");
-  simRevision = readText(info["revision"], "1efca39");
+  simVersion = readText(info["firmwareVersion"], "FW: 3.2.0");
+  simDate = readText(info["buildDate"], "Dec 28 2026");
+  simRevision = readText(info["revision"], "4a4bafe");
   simDeviceName = readText(info["deviceName"], "hds-simulator");
   simSsid = readText(info["ssid"], "N/A");
   simIp = readText(info["ip"], "0.0.0.0");
@@ -175,28 +197,32 @@ void configureSnapshot() {
   currentSelection = currentMenuSize ? currentMenu[currentIndex] : nullptr;
 }
 
+#include "sofronio.h"
+
 void drawWeighing() {
   const auto prompt = input["prompt"];
   const bool showPrompt = (prompt["visible"] | false) && !b_shutdownFailBle && f_displayedValue <= OVER_WEIGHT;
+  const auto frame = prepareWeighingFrame(f_displayedValue, showPrompt ? 0 : stopWatch.elapsed(), b_timeOnTop);
   u8g2.firstPage();
   do {
     u8g2.setDrawColor(1);
     if (showPrompt) {
       const String text = readText(prompt["text"]);
-      drawWeightAt(f_displayedValue, LCDHeight - 30);
+      drawWeight(frame, LCDHeight - 30);
       u8g2.setFont(u8g2_font_6x10_tr);
       const AppPromptScrollState scroll = {true, 1, readMillis(prompt["startedAt"])};
       const int x = appPromptTextX(scroll, u8g2.getStrWidth(text.c_str()), LCDWidth, simNow);
       u8g2.drawStr(x, LCDHeight - 16, text.c_str());
     } else {
-      drawWeightAt(f_displayedValue, -1);
-      drawTime();
+      drawWeight(frame);
+      drawTime(frame);
     }
     u8g2.setDrawColor(2);
     drawBattery(simNow);
     if (!showPrompt) drawButton();
     drawBle(simNow);
     drawHeartBeat();
+    drawGrinder();
     drawTare();
     drawShutdownFail();
   } while (u8g2.nextPage());
@@ -243,11 +269,19 @@ extern "C" const uint8_t *hdsRender(const char *json) {
   } else if (screen == "status") showStatus();
   else if (screen == "about") showAbout();
   else if (screen == "wifiStatus" || screen == "wifi") showWifiStatus();
-  else if (screen == "batteryInfo" || screen == "battery") drawBatInfoPage(input["info"]["batteryPage"] | 0);
+  else if (screen == "batteryInfo" || screen == "battery") drawBatInfoPage(std::clamp(input["info"]["batteryPage"] | 0, 0, 1));
   else if (screen == "charging") {
-    t_oled_refresh = static_cast<uint32_t>(simNow - 1000UL);
+    t_oled_refresh = static_cast<uint32_t>(simNow - 500UL);
     chargingOLED(simBatteryPercent, f_batteryVoltage);
-  } else if (screen == "weighing") drawWeighing();
+  } else if (screen == "grinder" && !input["menu"]["edit"].isNull()) {
+    const auto menu = input["menu"];
+    const auto field = readText(menu["edit"]);
+    if (field == "plug") grinderDrawPlugList(currentIndex);
+    else grinderDrawNumberEditor(readText(menu["title"]).c_str(), (menu["draft"] | 0) / 10.0f,
+                                 currentIndex, field == "maxRate" ? " g/s" : "g");
+  } else if (screen == "drs" && !input["menu"]["panel"].isNull()) drawSofronioMenu();
+  else if (screen == "sofronio" || (screen == "weighing" && !input["drs"].isNull() && !b_shutdownFailBle)) drawSofronio();
+  else if (screen == "weighing") drawWeighing();
   else showMenu();
   const auto buffer = u8g2_GetBufferPtr(&u8g2.display);
   for (int y = 0; y < 64; ++y) {

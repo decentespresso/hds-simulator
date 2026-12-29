@@ -11,13 +11,19 @@ export function updateNumberButtons() {
   }
 }
 
-export function bindNumberControl(id, type, send) {
+export function bindNumberControl(id, type, send, deferTyping) {
   const input = byId(id);
   const commit = () => {
     updateNumberButtons();
     if (input.value !== '' && input.validity.valid && Number.isFinite(input.valueAsNumber)) send({ type, value: input.valueAsNumber });
   };
-  input.addEventListener('input', commit);
+  input.addEventListener('input', () => {
+    if (document.activeElement === input && deferTyping?.()) updateNumberButtons();
+    else commit();
+  });
+  if (deferTyping) input.addEventListener('change', () => {
+    if (deferTyping()) commit();
+  });
   for (const direction of ['up', 'down']) {
     const button = byId(`${id}-step-${direction}`);
     button.addEventListener('click', () => {

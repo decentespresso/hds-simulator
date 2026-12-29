@@ -1,20 +1,50 @@
 # HDS Browser Simulator
 
-A browser simulator for standard V8.1 HDS. It runs the firmware's U8g2 drawing
-functions, fonts and icons in WebAssembly, with a separate deterministic model
-for buttons, settings and time. Menu drawing and App Text scrolling match
-firmware `3.1.17` (`1efca39`); the rest builds on the earlier firmware reference
-at `6f2ac69`. It does not emulate the ESP32 or electrical hardware.
+A browser simulator for the standard V8.1 HDS. It runs the firmware's U8g2
+drawing functions, fonts and icons in WebAssembly, with a separate deterministic
+model for buttons, settings and time. It is not an electrical-hardware emulator.
 
-While held in menus, Circle and Square invert the left and right OLED strips,
-respectively, as in 3.1.17. Weighing keeps its original corner icons. App Text
-scrolls at 52 pixels per second, with a one-second pause at each end.
+The simulator follows OpenScale 3.2.0: while held, Circle and
+Square invert eight-pixel strips at the menu edges, matching the pointer width.
+Weighing keeps its original corner icons, and information pages have no strips.
 
-One simulator-only correction replaces the charging bolt with the actual
-battery-level icon when USB is present but charging is inactive. It uses the
-firmware's battery buckets, blink timing and bitmap assets wherever a charging
-icon is drawn. Existing sample icons and menus without charging icons remain
-unchanged. Renderer metadata records the correction.
+The 3.2.0 weighing and charging screens use the firmware's battery icons
+and blink timing. With USB connected but charging inactive, both display
+the battery level instead of a charging bolt.
+
+## SofronioDRS
+
+Choose **SofronioDRS** in the screen picker and press Square on **Enable DRS**. The fifth quick-menu
+row is **Back** from Setup and **Exit** from weighing. Setup uses four rows
+of Helvetica 10; the DRS menus use the firmware's 6x10 font for up to five rows.
+Open `?drs=scale` to start with DRS enabled and separate saved settings.
+Open `?drs=wifi` or `?drs=ble` to try the respective dashboard with simulated
+readings. Neither connects to a real scale.
+
+In the quick menu, tap Circle to advance or hold it to go back one item. Tap
+Square to select or hold it to go back a level. Hold both for 500 ms to open
+the menu from idle weighing, go back one level or exit the quick menu. The
+middle simulator button performs this same two-button gesture. In an editor,
+`Step` toggles fine and coarse changes; only `Save` commits the value.
+
+Select Recipes, browse the six previews and press Square to use one. Press
+Square again to tare and wait for water. Use the pouring controls for a manual
+brew or choose `Follow recipe` to simulate the pours and `Next step` to advance.
+During a manual brew, finish typing an applied weight with Enter or by leaving
+the field so intermediate digits are not mistaken for cup removal.
+
+Before water arrives, Square cancels. Once the timer starts, tap Square to
+stop and view the result, or hold Square or both buttons to choose between
+`Keep brewing` and `Discard brew`. The timer continues during confirmation.
+Cancel and Discard return to the corresponding quick menu item. After a
+completed recipe, tap Square for the same recipe's dose screen or hold both
+buttons for the quick menu. Neither action tares the scale or starts a brew.
+
+`Settings > Startup` applies on reload, restart and wake. `Last used` opens
+the quick menu until the first completed brew, then restores that recipe,
+free pour or espresso. Previewing, cancelling or stopping a recipe early
+does not replace the last completed brew. The other startup choices are
+`Free pour`, `Espresso` and `Quick menu`.
 
 ## Run Without Build Tools
 
@@ -76,14 +106,23 @@ timer, feedback and scrolling use this same clock.
 Circle tares and Square cycles the timer in weighing mode, subject to the
 firmware's BLE-button rules. In menus, Circle release advances and a 900 ms hold
 moves backward. Square enters or activates; its hold returns to Main or exits.
-With USB present, holding both buttons for 500 ms opens Main. Setup boot models
-holding both through startup. Screen selection supplies direct scene shortcuts.
+With USB present and no integration active, holding both buttons for 500 ms
+opens Main. With DRS active this opens its quick menu instead. In USB standby,
+press the second button within one second of the first and hold both for
+500 ms to open Main. Setup boot models holding both through startup.
+Screen selection supplies direct scene shortcuts.
+
+With **Grind by weight** enabled, holding both buttons from weighing opens
+the grinder menu. **Select Plug** offers a simulated device only. In the
+numeric editors, tap Square on a plus or minus row for a 0.1 step or hold
+for repeating 1.0 steps. Choose **Save** to keep the value.
 
 Applied weight and tare offset are independent. Pouring changes applied weight
 at the configured grams per second, initially 3 g/s. Displayed net weight follows
 the offset.
 Number arrows change one step per click without accelerating on a hold. Valid
-typed values update the simulation immediately.
+typed values update the simulation immediately except during a DRS brew,
+when a new weight is applied on Enter or focus loss.
 Connection, power and battery controls are local fixture inputs, not device APIs.
 The optional [local WebSocket API](API.md) exposes these same controls and
 current settings for repeatable AI-driven demonstrations.
@@ -93,37 +132,47 @@ the ADC pulse detector. They are separate from tapping Circle and Square.
 
 App Text defaults Off, as in firmware. Enable it through Display and connect the
 simulated app before showing a prompt. Show writes accept 1-128 printable ASCII
-characters. Identical writes preserve scroll phase; Circle hold cancels prompts
-for that connection. Disconnect/reconnect starts a new session.
+characters. Long prompts scroll at 52 pixels per second, holding for one second
+at each end; short prompts stay centered. Identical writes preserve the scroll
+phase. Circle hold cancels prompts for that connection. Disconnect/reconnect
+starts a new session.
 
-Only simulated settings persist in `hds-simulator.settings.v1`, suffixed with the
+Simulated settings persist in `hds-simulator.settings.v1`, suffixed with the
 page directory when hosted below `/`. Current and demo pages have independent
 settings. Restart retains them; Reset Defaults replaces only this page's settings.
 Runtime weight, timer and connection state are not stored across page reloads.
+The WiFi and BLE dashboards share a separate, path-specific namespace for
+simulated brews, saved recipes and dashboard preferences.
 
 ## Covered Screens
 
-Boot, setup, weighing, standard menus, Status, About, WiFi Status, Logo, legacy
+Boot, setup, weighing, standard menus, Status, About, WiFi Status, Logo,
 Battery Info, transient feedback and App Text use actual firmware rasterization.
 Both panel rotations are supported. The photo presentation compensates for the
 V8.1 panel's fixed mounting rotation.
 
+`Info` > `Bat. Info` shows the fuel-gauge layout with compact battery
+health (`BH94`) and charge level (`CL90` at startup). The Battery slider changes
+charge while health stays fixed. Square cycles the pages. Circle goes back one
+page or returns to Info from the first page.
+
 The default fixture is a USB-present normal reset, not an attachment-triggered
-charging wake: legacy battery hardware, BLE advertising, no WiFi connection.
+charging wake: BLE advertising, no WiFi connection.
 The boot logo lasts one simulated second; physical startup time varies.
 
 Calibration, WiFi Update and Custom Build retain their menu rows but do not
-perform hardware workflows. Their status is reported outside the OLED. No
-optional plugin profiles, real BLE, editor, SVG/GIF export or built-in recording
-are included. Clean view hides controls for external screen recording; Escape
+perform hardware workflows. Their status is reported outside the OLED.
+Real BLE, SVG/GIF export and built-in recording are not included.
+Clean view hides controls for external screen recording; Escape
 restores them.
 
 ## Verification
 
 ```sh
-node --test examples/hds-simulator/tests/state.test.mjs
+node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/scale.test.mjs
 node --test examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
 node examples/hds-simulator/tests/render-parity.mjs /path/to/cache/renderer-native
+node examples/hds-simulator/tests/pages.mjs
 node examples/hds-simulator/tests/browser.mjs
 node examples/hds-simulator/tests/numeric-controls.mjs
 node examples/hds-simulator/tests/framing.mjs
@@ -139,6 +188,9 @@ Screenshots go to `.pio.nosync/hds-simulator-checks/` by default.
 Use the native executable path printed by the build (`.exe` on Windows), or set
 `HDS_NATIVE_RENDERER` and omit the parity command's path argument. Local tool
 paths are not included in the distributable app metadata.
+
+Set `HDS_DEMO_CHECKOUT` to an `odev/menu-demo` checkout to test both Pages
+variants together. Otherwise the Pages check serves this checkout at both paths.
 
 Native/WASM checks compare raw buffers across screens, clocks and rotations.
 Browser checks cover fixed mounting, controls, persistence failures, desktop

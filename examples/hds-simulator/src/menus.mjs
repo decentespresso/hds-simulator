@@ -1,4 +1,8 @@
-export const menuIds = Object.freeze(["main", "scale", "connections", "display", "power", "info"]);
+import { grinderRows } from "./integrations.mjs";
+import { scaleRows } from "./scale-menu.mjs";
+
+export const menuIds = Object.freeze(["main", "scale", "connections", "drs", "display", "power", "grinder", "info"]);
+export const menuRowsPerPage = 4;
 export const infoScreens = Object.freeze(["status", "about", "wifiStatus", "batteryInfo", "logo", "logoSample"]);
 
 const toggle = (id, title, setting) => Object.freeze({ id, title, setting, kind: "toggle" });
@@ -9,8 +13,8 @@ const back = Object.freeze({ id: "back", title: "Back", kind: "back" });
 export const menuDefinitions = Object.freeze({
   main: Object.freeze([
     Object.freeze({ id: "exit", title: "Exit", kind: "exit" }),
-    ...["scale", "connections", "display", "power", "info"].map((id) =>
-      Object.freeze({ id, title: id[0].toUpperCase() + id.slice(1), kind: "menu" })),
+    ...menuIds.slice(1).map((id) => Object.freeze({ id, kind: "menu",
+      title: id === "drs" ? "SofronioDRS" : id === "grinder" ? "Grind by weight" : id[0].toUpperCase() + id.slice(1) })),
   ]),
   scale: Object.freeze([
     back,
@@ -41,6 +45,7 @@ export const menuDefinitions = Object.freeze({
     toggle("autoSleep", "Auto Sleep", "autoSleep"),
     toggle("quickBoot", "Quick Boot", "quickBoot"),
     Object.freeze({ id: "wakeOnWeight", kind: "wakeOnWeight" }),
+    toggle("batteryProtect", "Battery Protect", "batteryProtect"),
   ]),
   info: Object.freeze([back, page("status", "Status"), page("about", "About"), page("batteryInfo", "Bat. Info")]),
 });
@@ -55,6 +60,8 @@ export function driftLabel(value) {
 
 export function menuRows(state) {
   const id = isMenu(state.screen) ? state.screen : state.menu.id;
+  if (id === "drs") return scaleRows(state);
+  if (id === "grinder") return grinderRows(state);
   return menuDefinitions[id].map((item) => {
     if (item.kind === "toggle") return `${item.title} ${state.settings[item.setting] ? "x" : "o"}`;
     if (item.kind === "drift") return `Drift: ${driftLabel(state.settings.driftCompensation)}`;
@@ -73,12 +80,16 @@ export function openMenu(state, id) {
 }
 
 export function navigateMenu(state, direction) {
-  const count = menuDefinitions[state.menu.id].length;
+  const count = menuRows(state).length;
   return { ...state, menu: { ...state.menu, selected: (state.menu.selected + direction + count) % count },
     lastActivityAt: state.now };
 }
 
+export function mainMenuFor(id) {
+  return { id: "main", selected: menuDefinitions.main.findIndex((row) => row.id === id) };
+}
+
 export function backToMain(state) {
-  return { ...state, screen: "main", menu: { id: "main", selected: menuDefinitions.main.findIndex((row) => row.id === state.menu.id) },
+  return { ...state, screen: "main", menu: mainMenuFor(state.menu.id),
     feedback: null, lastActivityAt: state.now };
 }

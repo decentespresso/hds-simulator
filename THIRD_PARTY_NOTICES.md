@@ -5,7 +5,7 @@ relicensing of every photograph, font or vendored component in this repository.
 
 | Component | Version / Origin | Notices |
 | --- | --- | --- |
-| HDS firmware reference | decentespresso/openscale, `6f2ac69`, 3.1.16 | [GPLv3](LICENSE) |
+| HDS firmware reference | decentespresso/openscale, base `6f2ac69`, current OLED and menus `4a4bafe` (3.2.0) | [GPLv3](LICENSE) |
 | U8g2 | 2.36.18 | [U8g2 notice](licenses/U8g2-LICENSE), source in `vendor/U8g2/` |
 | ArduinoJson | 7.4.3 | [MIT notice](licenses/ArduinoJson-LICENSE), source in `vendor/ArduinoJson/` |
 | ws | 8.22.2 | [MIT notice](licenses/ws-LICENSE); installed from the pinned lockfile |
@@ -20,6 +20,22 @@ The Decent Espresso scale photograph was supplied for this simulator. Public
 publication was requested by a collaborator who identified themselves as
 working for Decent Espresso. Photograph rights remain with their owner; the
 program's GPL license does not grant unrelated reuse rights for that image.
+
+## SofronioDRS
+
+The menu layout, dashboards and OLED drawing code come from
+[OpenScale v3.2.0](https://github.com/decentespresso/openscale/tree/v3.2.0)
+(GPLv3), including its built-in SofronioDRS integration. Recipe details include brewing
+sources and adaptation notes. The BLE view includes the plugin's three
+preset covers and its recipe collection. The [Spiral 350 image](https://pxhere.com/en/photo/1488461)
+by rawpixel.com was marked [CC0](https://pxhere.com/en/license).
+The other 53 collection images are generated illustrations, not official
+product photographs or endorsements.
+
+- [Lucide icons](licenses/DRS-LICENSE-lucide-static)
+- [Archivo](licenses/DRS-LICENSE-archivo) and [Manrope](licenses/DRS-LICENSE-manrope)
+- [Open Iconic](https://github.com/iconic/open-iconic), U8g2 WiFi glyph,
+  [SIL Open Font License](licenses/OFL-1.1.txt)
 
 ## Fonts
 

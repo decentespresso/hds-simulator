@@ -9,11 +9,34 @@ WebSocket API lets automation operate the same controls and read the state.
 - [Current simulator](https://decentespresso.github.io/hds-simulator/) follows `main`.
 - [Menu demo](https://decentespresso.github.io/hds-simulator/demo/) follows `odev/menu-demo`.
 
-Both run directly in the browser without installing anything. The demo branch can
-preview menu experiments without changing the current page. Each page saves its own
-settings.
-The local WebSocket API is available only in the standalone packages or local server,
-not on GitHub Pages. There is no Bluetooth connection in either version.
+The current simulator follows [OpenScale 3.2.0](https://github.com/decentespresso/openscale/releases/tag/v3.2.0).
+Choose **SofronioDRS** in the screen picker, then press Square on **Enable DRS**.
+Circle moves to the next item and Square selects it. The
+[Scale only view](https://decentespresso.github.io/hds-simulator/?drs=scale)
+starts with DRS enabled and saves its own settings.
+
+SofronioDRS and Grind by weight start disabled. Enabling one turns off the other.
+The plug and grinder settings are simulations only. The menu demo keeps its
+own settings and offers experimental button styles. The local WebSocket API
+is available only in the standalone packages or local server, not on GitHub Pages.
+
+### SofronioDRS Dashboards
+
+Try the [WiFi dashboard](https://decentespresso.github.io/hds-simulator/?drs=wifi)
+or [BLE dashboard](https://decentespresso.github.io/hds-simulator/?drs=ble).
+Both start with simulated scale readings and include 51 pour-over guides
+and six espresso profiles. With DRS enabled, both can use the doses,
+espresso target and recipe selected on the simulated scale. They share
+history, recipe sizes, favorites and sound preferences with each other,
+separately from the real BLE dashboard. Open **Settings > Sound & brew cues**
+for step sounds and pour pace tones. Practice shows the ideal weight and
+flow alongside the simulated pour. Loading a recipe shows the dosing
+screen; starting a brew drives the HDS OLED, graph and history from the same
+session. Circle tares when idle. Square starts or stops a simulated brew and
+closes a finished result. Only the OLED toggles zoom. Neither dashboard
+pairs with a physical scale.
+
+### GitHub Pages
 
 Pushes to either branch redeploy both pages through `.github/workflows/pages.yml`.
 The site contains only the browser app, renderer and legal notices, not the local
@@ -22,6 +45,9 @@ JavaScript/CSS menu changes need no compiler; changes to native drawing code nee
 the renderer rebuild described below and updated `dist/` files on that branch.
 
 ## Standalone Downloads
+
+These are the original v0.1.0 packages. Use the [current browser simulator](https://decentespresso.github.io/hds-simulator/)
+for OpenScale 3.2.0.
 
 The packages include the renderer, photo, runtime and server dependencies.
 No Python, npm, compiler or library installation is needed to run them.
@@ -83,12 +109,20 @@ Open `http://localhost:18916/`. Prebuilt renderer files are committed under
 
 ## Renderer Rebuild
 
-The renderer builds on the standard V8.1 HDS firmware source at
-[`6f2ac69`](https://github.com/decentespresso/openscale/commit/6f2ac693f7acfc7f476157d36320d7aa67c467fd).
-It uses [3.1.17](https://github.com/decentespresso/openscale/releases/tag/v3.1.17)
-for the menu drawing and App Text scrolling behavior and displays that release in
-About. This is not a full firmware port. The renderer metadata records source
-hashes and the simulator's USB charging-icon correction.
+The simulator retains the V8.1 reference renderer and uses the 3.2.0 Setup
+layout and SofronioDRS menu and brew drawing functions. Renderer metadata
+records the release, source hashes and simulator-only changes. This repository
+does not simulate the ADC.
+
+Refresh the checked-in snapshots from an OpenScale `v3.2.0` checkout and
+its staged stock filesystem. The web importer copies only browser code,
+recipe media and notices; it excludes both real transports. The bridge
+and dashboard controller are simulator-only and are not installed on HDS.
+
+```sh
+node tools/import-drs-web.mjs /path/to/openscale/plugins/hds-drs /path/to/stock-data
+node tools/import-hds-oled.mjs /path/to/openscale
+```
 
 Only changing the native OLED renderer requires Python and an activated
 Emscripten 3.1.74 SDK. U8g2 2.36.18 and ArduinoJson 7.4.3 source is vendored:
@@ -101,13 +135,13 @@ No ESP-IDF or PlatformIO build is needed. `include/`, `src/` and
 `platformio.ini` preserve firmware reference source for extraction and tests;
 this standalone repository does not provide a supported hardware-firmware build.
 Future rebuilds record this repository's current Git commit as their source
-commit. The About screen uses the pinned firmware release, not this repository's
-build commit.
+commit. The About screen shows the OpenScale release and revision, not the
+simulator build commit.
 
 ## Verification
 
 ```sh
-node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
+node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/scale.test.mjs examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
 node examples/hds-simulator/tests/api.mjs
 node examples/hds-simulator/tests/numeric-controls.mjs
 node examples/hds-simulator/tests/pages.mjs
@@ -119,7 +153,7 @@ require Playwright Firefox. Existing installations can be selected through
 The [developer README](examples/hds-simulator/README.md) lists additional
 native/WASM pixel and photo-framing checks.
 
-The original reviewed packages passed 289 Chromium/Firefox numeric checks, 125 API checks,
+The original downloadable build passed 289 Chromium/Firefox numeric checks, 125 API checks,
 860 native/WASM frames, 160 charging-icon comparisons, 22 unchanged menu/sample
 comparisons, and 28 photo-framing views. The Windows portable package was
 executed; Mac archive hashes, shell syntax and executable permissions were

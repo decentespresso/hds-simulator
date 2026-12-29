@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="hds-control-api" content="">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>HDS Browser Simulator</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -12,8 +12,10 @@
 </head>
 <body>
   <header class="app-header chrome">
-    <div class="identity"><span class="brand">HDS<span class="brand-dot"></span></span><div><h1>Browser Simulator</h1><span class="version">V8.1 <span aria-hidden="true">/</span> 3.1.17</span></div></div>
-    <div class="header-state"><span class="connection-dot"></span><span>Local simulation</span></div>
+    <div class="identity"><span class="brand">HDS<span class="brand-dot"></span></span><div><h1>Browser Simulator</h1><span class="version">V8.1 <span aria-hidden="true">/</span> 3.2.0</span></div></div>
+    <nav class="drs-links" aria-label="SofronioDRS simulator">
+      <strong>SofronioDRS</strong><a href="?drs=scale">Scale only</a><a href="?drs=wifi">WiFi</a><a href="?drs=ble">BLE</a>
+    </nav>
   </header>
   <div class="workspace">
     <aside class="controls chrome" aria-label="Simulation controls">
@@ -26,6 +28,7 @@
             <div class="reading"><span>Displayed</span><output id="net-weight">0.0 g</output></div>
             <div class="pour-row"><label for="pour-rate">Pour rate</label><div class="number-with-unit"><div class="number-field"><input id="pour-rate" type="number" min="0" max="1000" step="1" value="3" inputmode="decimal"><button id="pour-rate-step-up" type="button" class="number-step step-up" title="Increase pour rate" aria-label="Increase pour rate"><span data-icon="ChevronUp" aria-hidden="true"></span></button><button id="pour-rate-step-down" type="button" class="number-step step-down" title="Decrease pour rate" aria-label="Decrease pour rate"><span data-icon="ChevronDown" aria-hidden="true"></span></button></div><span>g/s</span></div></div>
             <button type="button" id="pour" class="wide-button"><span data-icon="Droplets" aria-hidden="true"></span><span id="pour-label">Start pouring</span></button>
+            <button type="button" id="follow-recipe" class="wide-button primary" hidden><span data-icon="StepForward" aria-hidden="true"></span><span>Follow recipe</span></button>
             <div class="surface-actions" role="group" aria-label="Surface taps"><button id="double-tap" type="button" class="text-button" title="Double surface tap" disabled>2x tap</button><button id="triple-tap" type="button" class="text-button" title="Triple surface tap" disabled>3x tap</button></div>
           </section>
           <section class="control-section">
@@ -37,8 +40,8 @@
           </section>
           <section class="control-section">
             <div class="section-heading"><h2>Power</h2><span data-icon="Battery" class="icon-label" aria-hidden="true"></span></div>
-            <div class="range-label"><label for="battery">Battery</label><output id="battery-value">75%</output></div>
-            <input id="battery" type="range" min="0" max="100" step="1" value="75">
+            <div class="range-label"><label for="battery">Battery</label><output id="battery-value">90%</output></div>
+            <input id="battery" type="range" min="0" max="100" step="1" value="90">
             <label class="toggle-row" for="usb-present"><span>USB connected</span><input id="usb-present" type="checkbox" role="switch" checked></label>
             <label class="toggle-row" for="charging"><span>Charging</span><input id="charging" type="checkbox" role="switch" checked></label>
           </section>
@@ -59,7 +62,7 @@
     <main class="simulator">
       <nav class="simulation-bar chrome" aria-label="Clock and screen controls">
         <div class="clock-tools"><button id="play-pause" type="button" class="icon-button primary" title="Pause simulation" aria-label="Pause simulation" disabled><span data-icon="Pause" aria-hidden="true"></span></button><button id="step" type="button" class="icon-button" title="Advance 100 milliseconds" aria-label="Advance 100 milliseconds" disabled><span data-icon="StepForward" aria-hidden="true"></span></button><button id="restart" type="button" class="icon-button" title="Restart HDS" aria-label="Restart HDS" disabled><span data-icon="RotateCcw" aria-hidden="true"></span></button><output id="sim-time" class="timecode" aria-label="Simulation time">00:00:00.0</output></div>
-        <div class="scene-tools"><label class="sr-only" for="scene">HDS screen</label><select id="scene" disabled><option value="boot">Boot</option><option value="weighing">Weighing</option><optgroup label="Menus"><option value="main">Main menu</option><option value="scale">Scale</option><option value="connections">Connections</option><option value="display">Display</option><option value="power">Power</option><option value="info">Info</option></optgroup></select><button id="clean-view" class="icon-button" type="button" title="Clean recording view" aria-label="Clean recording view"><span data-icon="Maximize2" aria-hidden="true"></span></button></div>
+        <div class="scene-tools"><label class="sr-only" for="scene">HDS screen</label><select id="scene" disabled><option value="boot">Boot</option><option value="weighing">Weighing</option><optgroup label="Menus"><option value="main">Main menu</option><option value="scale">Scale</option><option value="connections">Connections</option><option value="drs">SofronioDRS</option><option value="display">Display</option><option value="power">Power</option><option value="grinder">Grind by weight</option><option value="info">Info</option></optgroup></select><button id="clean-view" class="icon-button" type="button" title="Clean recording view" aria-label="Clean recording view"><span data-icon="Maximize2" aria-hidden="true"></span></button></div>
       </nav>
       <div class="viewport-heading chrome"><div class="screen-indicator"><span class="live-dot"></span><span id="screen-label">BOOT</span></div><div class="view-modes" role="group" aria-label="View"><button id="view-detail" type="button" class="mode-button selected" aria-pressed="true"><span data-icon="Monitor" aria-hidden="true"></span>Display</button><button id="view-full" type="button" class="mode-button" aria-pressed="false"><span data-icon="Scale" aria-hidden="true"></span>Scale</button></div></div>
       <section class="stage-floor" aria-label="HDS scale">
@@ -73,6 +76,11 @@
           </div>
         </div>
       </section>
+      <div class="scale-actions chrome" role="group" aria-label="Scale buttons" hidden>
+        <button id="action-circle" data-physical="circle" class="text-button" type="button"><span data-icon="Circle" aria-hidden="true"></span><span>Tare</span></button>
+        <button id="both" type="button" class="text-button" title="Hold both buttons"><span data-icon="List" aria-hidden="true"></span><span>Menu</span></button>
+        <button id="action-square" data-physical="square" class="text-button" type="button"><span data-icon="Square" aria-hidden="true"></span><span>Start</span></button>
+      </div>
       <div class="notice-row chrome"><output id="notice" role="status" aria-live="polite">Loading renderer</output><span id="timer-reading" class="timer-reading"></span></div>
       <footer class="viewport-footer chrome"><span>128 &times; 64 <span class="footer-separator">/</span> Standard HDS</span><span id="renderer-version">U8g2</span></footer>
     </main>

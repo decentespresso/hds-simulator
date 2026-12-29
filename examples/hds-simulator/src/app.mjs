@@ -5,8 +5,11 @@ import { createButtonInput } from './button-input.mjs';
 import { createApiControls } from './api-controls.mjs';
 import { connectControlApi } from './api-bridge.mjs';
 import { enableControls, presentClock, presentPixels, presentState } from './view.mjs';
+import { startScale } from './scale-menu.mjs';
 
-let state = createState(readSettings());
+const drsView = new URLSearchParams(location.search).get('drs');
+const standalone = drsView === 'scale';
+let state = createState(readSettings(undefined,standalone), standalone);
 let renderer;
 let playing = true;
 let lastWallTime = null;
@@ -21,9 +24,12 @@ export function getSnapshot() {
   return snapshot(state);
 }
 
+const oledFrame = now => Math.floor(now * 52 / 1000);
+
 function redrawOled(current) {
-  if (renderer) presentPixels(renderer.render(current));
-  lastOledFrame = Math.floor(current.now * 52 / 1000);
+  if (!renderer) return;
+  presentPixels(renderer.render(current));
+  lastOledFrame = oledFrame(current.now);
 }
 
 function redraw() {
@@ -43,7 +49,7 @@ function persistSettings() {
     return;
   }
   if (serialized === failedSettings) return;
-  const result = saveSettings(state.settings);
+  const result = saveSettings(state.settings, undefined, standalone);
   if (result === false) {
     failedSettings = serialized;
     storageError = 'Settings could not be saved in this browser';
@@ -83,7 +89,7 @@ function tick(wallTime) {
     if (Math.floor(state.now / 100) !== lastFrame) {
       persistSettings();
       redraw();
-    } else if (state.prompt.visible && Math.floor(state.now * 52 / 1000) !== lastOledFrame) {
+    } else if ((state.prompt.visible || state.scale.busy) && oledFrame(state.now) !== lastOledFrame) {
       redrawOled(snapshot(state));
     }
   }
@@ -92,6 +98,19 @@ function tick(wallTime) {
 }
 
 async function initialize() {
+  if (drsView === 'wifi' || drsView === 'ble') {
+    const { startDashboard } = await import('./dashboard.mjs');
+    return startDashboard(drsView);
+  }
+  if (standalone) {
+    document.body.classList.add('standalone');
+    document.title = 'SofronioDRS | Scale only';
+    document.querySelector('.identity h1').textContent = 'SofronioDRS';
+    document.querySelector('.version').textContent = 'Scale only / 3.2.0';
+    document.querySelector('.drs-links strong').replaceWith(Object.assign(document.createElement('a'), { href:'./', textContent:'Menu' }));
+    document.querySelector('[href="?drs=scale"]').setAttribute('aria-current','page');
+    state = startScale(state);
+  }
   document.body.classList.toggle('touch', navigator.maxTouchPoints > 0);
   hydrateIcons();
   const actions = { send, getSnapshot, setPlaying, isPlaying: () => playing, advanceTime,
@@ -100,6 +119,7 @@ async function initialize() {
   presentClock(playing);
   const { createRenderer } = await import('./renderer.mjs');
   renderer = await createRenderer();
+  document.querySelector('.scale-actions').hidden = false;
   enableControls(renderer.metadata);
   redraw();
   publish = connectControlApi(createApiControls(actions));
@@ -109,6 +129,7 @@ async function initialize() {
 
 export const ready = initialize();
 ready.catch(error => {
-  document.getElementById('notice').textContent = 'OLED renderer unavailable';
+  const notice = document.getElementById('notice') || document.body.appendChild(document.createElement('p'));
+  notice.textContent = 'Simulator unavailable';
   console.error(error);
 });
