@@ -571,9 +571,10 @@ async function ghostGraph(page, type, el) {
   },key);
   check(replay.partial && replay.missing === null && replay.rejected,type+' original gaps retained, modified trace not inferred');
   check(replay.expected[0]===125 && replay.expected[1]===225 && replay.ink.every(Boolean),type+' both dashed Ghost pours restored');
-  await page.clock.fastForward(65000);
-  check(await el('#graph').evaluate(()=>frame.flow === 5 && frame.weight>120 && frame.weight<130),
-    type+' simulated brew follows Ghost during recovered pour');
+  await page.clock.fastForward(65250);
+  const atPour = await el('#graph').evaluate(()=>[frame.seconds, frame.flow, frame.weight]);
+  assert.deepEqual(atPour, [75, 5, 125], type+' simulated brew follows Ghost at 1:15');
+  checks++;
   await page.clock.fastForward(10000);
   check(await el('#graph').evaluate(()=>frame.flow===0 && frame.weight===150),type+' simulated Ghost pauses between pours');
   await el('#stop').click();
@@ -581,7 +582,9 @@ async function ghostGraph(page, type, el) {
 }
 
 async function delayedGraph(page, url) {
-  await page.clock.install();
+  const start = Date.UTC(2026, 11, 28, 12);
+  await page.clock.install({ time:new Date(start) });
+  await page.clock.pauseAt(new Date(start + 60000));
   for (const type of ['wifi','ble']) {
     await page.goto(url+'?drs='+type);
     const app = page.frameLocator('iframe');
@@ -609,6 +612,7 @@ async function delayedGraph(page, url) {
     await el('#done').waitFor();
     await ghostGraph(page,type,el);
   }
+  await page.clock.resume();
 }
 
 try {
