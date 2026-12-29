@@ -1,21 +1,24 @@
 {
-  "sourceCommit": "da15a93dcd6575c1104e338e8d74a4ae7f382a66",
+  "sourceCommit": "a05a1e81446e16be6ae55c45f52bd171866c4331",
+  "firmwareRelease": "v3.2.0",
   "sourceHashes": {
     "include/display.h": "4693ac8ba1f02a23f7f073626c329ee0115951824d2fdf28ec5c286e7fe805a3",
     "include/config.h": "b5e8dcf6f84936b24f03d2b11457bdc3437a7ae1d27d79b7b4a2fdedfcea167c",
     "include/boot_startup.h": "a47fb5381eef6458a2c9d4b5849c61c393d86719811c869a075d8619a397bcbc",
-    "include/menu.h": "bc8dd617b08c64c1cd1d7c1170e295e116fb4f6264da426f86ee4d9882ee822c",
+    "include/menu.h": "8053afc8b412a37709a34188805cf75b8a71201ef3d8f635813ec11ab0fce7ff",
     "include/fuel_gauge_menu.h": "8ee415456eddd7da9a8c673c0722d41967512e7b39fab7a301f9911560523a75",
     "src/hds.ino": "29743132848c41741fa216897e92eb71f939bb4c08681733b8a4dec9009871ba",
     "include/app_prompt_scroll.h": "13a726a85d94fd207d330726f53e637fb4b9d880559860c86b8aa59c0de9952d",
     "include/energy_runtime_policy.h": "ae27107cbe831eac009c2ec4cd186c9f604b231e8102f15bf3e337e67b3bea0b",
     "include/mdns_name.h": "7598218f203594af92d162b8892f862300bd95cdaddbe19218828fb2548b75a7",
     "examples/hds-simulator/renderer/adapter.h": "e309d595350fb675d831bcf8d6bb2269942c7213b53518b6aaa1cda42aa02b69",
-    "examples/hds-simulator/renderer/renderer.cpp": "aa37a500eb6f2a6efb1d66933ffef78ef389247370a7def7bd445a3475548c0d",
-    "examples/hds-simulator/renderer/sofronio.h": "2240265df4311241adf75439c4e5c941476a00198a2ec75ba7417113a42cf482",
-    "examples/hds-simulator/renderer/drs_oled.inc": "85d4da29b4455eff75fe6786b663d050157a45340f266fb86b48de57353bce1e",
-    "examples/hds-simulator/renderer/drs_types.inc": "e1b87fd340c2570ce6f2b1b21d35de6a25f6ace500a4e05f3ecbee815fd995f4",
-    "tools/build_hds_simulator.py": "1945884456953156e7e98d6892db0dcd30df39dba610906e47031cfc2434dce5"
+    "examples/hds-simulator/renderer/renderer.cpp": "011b60dd4ffeff3e477ba0b7456b14cd93104dd11055929920b582cd2fa39d5e",
+    "examples/hds-simulator/renderer/sofronio.h": "eaf5ceb5712e5598e79b28e887e034eb64c4a9d98407c91d02a7307a2bdcdf08",
+    "examples/hds-simulator/renderer/drs_oled.inc": "3b33099bb45daeed382e630875a1b806fea25fa763d4fd1946d6ae3e9a4ed401",
+    "examples/hds-simulator/renderer/drs_types.inc": "20e8553da8f785af5f482e66895cea6f3c0d8ae4328d02c9bbddf3f8113c233c",
+    "examples/hds-simulator/renderer/drs_menu.inc": "a52fb6a6d0dac20ffd3e454df5e8789616523b1ad64843e4b1b9f5bea5a87468",
+    "tools/import-drs-oled.mjs": "5167cf713b4c023fd4b45de3a14d9b952b8753113746e21ae50a6344aba9e833",
+    "tools/build_hds_simulator.py": "e01011d904513ec9220389c3784066b7526309855879f6cdab7d57f1233d29f7"
   },
   "productionFunctions": {
     "include/display.h": [
@@ -46,7 +49,7 @@
       "void showStatus()",
       "void showAbout()",
       "void showLogo()",
-      "void drawMenuButtonIndicators()",
+      "void drawMenuButtonIndicators(int width)",
       "void showMenu()"
     ],
     "include/fuel_gauge_menu.h": [
