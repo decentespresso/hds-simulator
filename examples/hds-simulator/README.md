@@ -92,6 +92,8 @@ The build cache defaults beside the SDK; `--cache-dir` overrides it. The optiona
 `--native` reference requires `gcc` and `g++` and enables native/WASM parity
 verification. The browser needs only the resulting static app files, not Python,
 the native executable, a server API, or a Bluetooth companion.
+Both renderer builds disable floating-point contraction so temperatures
+on the battery screen round the same way in WebAssembly and native builds.
 
 ## Controls
 

@@ -131,7 +131,8 @@ def main():
         runResponse([sys.executable, str(emcc)], ["-O2", "-r", "-DU8G2_16BIT=", *pathMaps, *includes,
                     *sources, "-o", str(wasmLibrary)], cache, "wasm-library", env)
     renderer = APP / "renderer/renderer.cpp"
-    runResponse([sys.executable, str(empp)], ["-O2", "-std=c++17", "-DU8G2_16BIT=", *pathMaps, *includes,
+    rendererFlags = ["-O2", "-std=c++17", "-ffp-contract=off", "-DU8G2_16BIT=", *pathMaps, *includes]
+    runResponse([sys.executable, str(empp)], [*rendererFlags,
                 str(renderer), str(wasmLibrary), "-sMODULARIZE=1", "-sEXPORT_ES6=1",
                 "-sENVIRONMENT=web,node", "-sALLOW_MEMORY_GROWTH=1", "-sFILESYSTEM=0",
                 "-sEXPORTED_FUNCTIONS=['_hdsRender','_hdsMetadata','_malloc','_free']",
@@ -147,7 +148,7 @@ def main():
             runResponse([gcc], ["-O2", "-r", "-DU8G2_16BIT=", *pathMaps, *includes, *sources,
                         "-o", str(nativeLibrary)], cache, "native-library", env)
         executable = cache / ("renderer-native.exe" if os.name == "nt" else "renderer-native")
-        runResponse([gpp], ["-O2", "-std=c++17", "-DU8G2_16BIT=", *pathMaps, *includes,
+        runResponse([gpp], [*rendererFlags,
                     str(renderer), str(nativeLibrary), "-o", str(executable)], cache, "native-renderer", env)
         nativeExecutable = str(executable)
     metadata["u8g2SourceHash"] = libraryHash
