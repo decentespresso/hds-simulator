@@ -120,6 +120,7 @@ async function screens(page, variant, viewport, touch) {
   }
   await page.locator('#scene').selectOption('weighing');
   if (variant === 'current') {
+    check(await page.locator('.version').isVisible(), label+' visible release version');
     check((await page.locator('.version').textContent()).trim() === 'V8.1 / 3.2.0', label+' standard header');
     check((await current(page)).settings.integration === 'none', label+' integrations default off');
   }
@@ -247,6 +248,7 @@ async function standalone(page, url, label, touch) {
   await ready(page);
   const hit = id => press(page,id,touch);
   check(!await page.locator('iframe').count(),label+' standalone uses the scale without a dashboard');
+  check(await page.locator('.version').isVisible(), label+' visible standalone version');
   await hit('both');
   check((await current(page)).screen === 'weighing',label+' exit to scale');
   await hit('both');

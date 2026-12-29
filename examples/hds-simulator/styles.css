@@ -58,9 +58,10 @@ h1 { font-size: 16px; line-height: 22px; margin: 0; font-weight: 600; }
   .drs-links a { padding: 9px 10px; }
 }
 @media (max-width: 450px) {
-  .app-header .identity { gap: 8px; }
-  .app-header .version { display: none; }
-  .app-header .identity h1 { width: 70px; line-height: 16px; }
+  .app-header .identity { flex-direction: column; align-items: flex-start; gap: 0; }
+  .app-header .identity h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app-header .version { display: block; line-height: 14px; white-space: nowrap; }
+  .app-header .version span { padding: 0 2px; }
   .drs-display .scale-window.detail { aspect-ratio: 2.6; }
   .drs-display .detail .scale-layer { width: 232%; left: -73.75%; top: -221%; }
   .drs-display.enlarged #oled { width: 72%; inset: 3% 14%; }
@@ -247,12 +248,10 @@ select { height: 34px; font-size: 12px; min-width: 132px; padding: 5px 28px 5px 
 }
 @media (max-width: 530px) {
   .standalone .app-header { padding-inline: 10px; }
-  .standalone .identity > div { display: none; }
 }
 @media (max-width: 390px) {
   .app-header { padding-inline: 10px; }
   .app-header .drs-links a { padding-inline: 6px; }
-  .app-header .identity > div { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
