@@ -1,12 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const plugin = process.argv[2];
-if (!plugin) throw Error('Pass the OpenScale plugins/hds-drs directory');
-const patch = (await readFile(join(plugin,'patches/main.patch'),'utf8')).replaceAll('\r\n','\n');
-const code = patch.split('\ndiff --git ').filter(part => !part.startsWith('a/tools/'))
-  .flatMap(part => part.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')))
-  .map(line => line.slice(1)).join('\n');
+const root = process.argv[2];
+if (!root) throw Error('Pass the OpenScale v3.2.0 checkout');
+const files = ['hds_drs_guide.h', 'hds_drs_guide_transfer.h', 'hds_drs_controls.h', 'hds_drs_standalone.h',
+  'hds_drs_menu_oled.h', 'parameter.h', 'hds_drs.h', 'hds_drs_recipe_oled.h'];
+const paths = [...files.map(file => join('include',file)), 'src/hds.ino'];
+const code = (await Promise.all(paths.map(file => readFile(join(root,file),'utf8')))).join('\n').replaceAll('\r\n','\n');
 
 function extract(from, to, endMarker = '') {
   const start = code.indexOf('\n'+from);
@@ -31,12 +31,20 @@ await emit('drs_types.inc',[
   extract('constexpr uint8_t drsGuideNameSize','struct DrsGuideGhost {','};'),
   extract('inline bool drsGuideGhostRangeValid','}'),
   extract('inline bool drsGuideGhostWeight','}'),
+  extract('inline uint16_t drsGuidePreviousTargetDg','}'),
+  extract('enum class DrsPanel','struct DrsControls {','};'),
+  extract('constexpr DrsGuideRecipe drsGuidePresets','};').replace('[drsGuidePresetCount]', '[]'),
   declaration('constexpr unsigned long HDS_DRS_FLOW_GAP_MS'),
   declaration('constexpr float HDS_DRS_TARGET_WARNING_G'),
   declaration('enum class DrsTargetState '),
   extract('enum class DrsBrewStartPhase','};'),
   extract('struct DrsBrewResult {','};'),
   extract('struct DrsShotTiming {','};')
+]);
+
+await emit('drs_menu.inc',[
+  extract('inline uint8_t drsRows()', '}'),
+  extract('inline void drsRow(', 'inline void drsDrawMenu()', '}')
 ]);
 
 await emit('drs_oled.inc',[

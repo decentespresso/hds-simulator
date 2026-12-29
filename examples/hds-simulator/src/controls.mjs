@@ -37,13 +37,11 @@ export function bindControls({ send, getSnapshot, setPlaying, isPlaying, advance
   byId('step').addEventListener('click', () => advanceTime(100));
   byId('view-detail').addEventListener('click', () => setView('detail'));
   byId('view-full').addEventListener('click', () => setView('full'));
-  if (getSnapshot().scale) {
-    const zoom = Object.assign(document.createElement('button'), { type: 'button', id: 'view-oled',
-      className: 'mode-button', textContent: 'OLED', title: 'Enlarge OLED' });
-    zoom.setAttribute('aria-pressed','false');
-    byId('view-detail').before(zoom);
-    zoom.onclick = () => setView('oled');
-  }
+  const zoom = Object.assign(document.createElement('button'), { type: 'button', id: 'view-oled',
+    className: 'mode-button', textContent: 'OLED', title: 'Enlarge OLED' });
+  zoom.setAttribute('aria-pressed','false');
+  byId('view-detail').before(zoom);
+  zoom.onclick = () => setView('oled');
   byId('clean-view').addEventListener('click', () => setCleanView(true));
   byId('exit-clean').addEventListener('click', () => setCleanView(false));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') setCleanView(false); });

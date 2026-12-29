@@ -12,7 +12,7 @@ const hold = (state, name, duration = 900) => event(advance(event(state, "button
 const jump = (state, screen) => event(state, "jump", { screen });
 const row = (state, index) => Array.from({ length: index }, () => 0).reduce((current) => tap(current, "circle"), state);
 
-test("standard USB reset boots for one second, with firmware defaults and no gauge rows", () => {
+test("standard USB reset boots with 3.2.0 defaults and the fuel gauge's Battery Protect row", () => {
   const initial = createState();
   assert.equal(initial.screen, "boot");
   assert.equal(advance(initial, 999).screen, "boot");
@@ -27,7 +27,10 @@ test("standard USB reset boots for one second, with firmware defaults and no gau
   assert.equal(frame.controls.pourRate, 3);
   assert.equal(frame.timerMs, 0);
   assert.equal(frame.timerRunning, false);
-  assert.deepEqual(menuRows(jump(state, "power")), ["Back", "Auto Sleep x", "Quick Boot o", "Weight Wake o"]);
+  assert.equal(frame.info.firmwareVersion, "FW: 3.2.0");
+  assert.equal(frame.info.revision, "4a4bafe");
+  assert.deepEqual(menuRows(jump(state, "power")), ["Back", "Auto Sleep x", "Quick Boot o", "WakeOnWeight o", "Battery Protect o"]);
+  assert.equal(tap(row(jump(state,"power"),4),"square").settings.batteryProtect,true);
   assert.deepEqual(menuRows(jump(state, "display")), ["Back", "Flip Screen o", "Top: Weight", "App Text o", "Show Logo"]);
 });
 
@@ -54,6 +57,18 @@ test("USB chord opens Main at 500ms, while battery-only holds do not", () => {
   assert.equal(advance(both(event(ready(), "setUsb", { present: false })), 1500).screen, "weighing");
 });
 
+test("USB changes during a two-button gesture preserve standby setup and cancel a disallowed weighing gesture", () => {
+  const both = state => event(event(state, "buttonDown", { name: "circle" }), "buttonDown", { name: "square" });
+  const unplugged = event(advance(both(ready()), 200), "setUsb", { present: false });
+  assert.equal(unplugged.chordAt, null);
+  assert.equal(advance(unplugged, 1500).screen, "weighing");
+  const off = tap(tap(event(ready(), "setUsb", { present: false }), "circle"), "circle");
+  const plugged = event(advance(both(off), 200), "setUsb", { present: true });
+  assert.equal(plugged.screen, "charging");
+  assert.equal(advance(plugged, 1000).screen, "main");
+  assert.equal(event(plugged, "setUsb", { present: false }).screen, "off");
+});
+
 test("menu navigation acts on release, wraps, and holds suppress release", () => {
   const main = jump(ready(), "main");
   const down = event(main, "buttonDown", { name: "circle" });
@@ -77,16 +92,24 @@ test("demo plugin rows follow the DRS build and keep integration settings exclus
   const main = jump(ready(), "main");
   assert.deepEqual(menuRows(main), ["Exit","Scale","Connections","SofronioDRS","Display","Power","Grind by weight","Info"]);
   const drs = tap(row(main, 3), "square");
-  assert.deepEqual(menuRows(drs), ["Back","DRS o","API: WiFi","Brew: Free","Pour 16.0 +","Pour 16.0 -",
-    "Esp 18.0 +","Esp 18.0 -","Target: Off","Ratio 1:2.0 +","Ratio 1:2.0 -"]);
-  const active = tap(row(drs, 1), "square");
-  const api = tap(row(active, 1), "square");
-  const recipe = tap(row(api, 1), "square");
-  const adjusted = tap(row(recipe, 1), "square");
-  assert.deepEqual(menuRows(adjusted).slice(1,5), ["DRS x","API: BLE","Brew: Hoffmann","Pour 16.5 +"]);
-  const grinder = tap(row(jump(adjusted, "grinder"),1),"square");
+  assert.deepEqual(menuRows(drs), ["Enable DRS","Back"]);
+  const active = tap(drs,"square");
+  assert.deepEqual(menuRows(active), ["Recipes","Pour over","Espresso","Settings","Back"]);
+  const settings = tap(row(active,3),"square");
+  const api = tap(settings,"square");
+  assert.deepEqual(menuRows(api), ["API   BLE","Startup  Last used","DRS   On","Back"]);
+  const parent = hold(hold(api,"square"),"square");
+  assert.equal(parent.screen,"main");
+  assert.equal(parent.menu.selected,3);
+  const grinder = tap(row(jump(parent, "grinder"),1),"square");
   assert.equal(grinder.settings.integration,"grinder");
-  assert.equal(menuRows(jump(grinder,"drs"))[1],"DRS o");
+  assert.equal(menuRows(jump(grinder,"drs"))[0],"Enable DRS");
+  assert.equal(menuRows(grinder)[4],"Max Rate");
+  const rate = tap(row(grinder,3),"square");
+  assert.equal(menuRows(rate)[3],"6.0 g/s Save");
+  const faster = tap(row(tap(row(rate,2),"square"),1),"square");
+  assert.equal(faster.settings.maxRate,61);
+  assert.equal(faster.settings.safety,20);
   const editor = tap(row(grinder,2),"square");
   const increase = tap(row(editor,2),"square");
   assert.equal(menuRows(increase)[3],"15.1g Save");
@@ -122,10 +145,10 @@ test("demo menus page four rows without changing navigation or wraparound", () =
   }
 });
 
-test("short Weight Wake labels preserve all saved setting values", () => {
+test("WakeOnWeight labels preserve all saved setting values", () => {
   for (const [wakeOnWeight, suffix] of ["o", "2", "3", "4"].entries()) {
     const state = jump(ready({ ...defaults, wakeOnWeight }), "power");
-    assert.equal(menuRows(state)[3], `Weight Wake ${suffix}`);
+    assert.equal(menuRows(state)[3], `WakeOnWeight ${suffix}`);
     assert.equal(snapshot(state).settings.wakeOnWeight, wakeOnWeight);
   }
 });
@@ -403,6 +426,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
     ["bleButtons", "KEY_BTN_CONN", "b_btnFuncWhileConnected"],
     ["autoSleep", "KEY_AUTO_SLEEP", "b_autoSleep"],
     ["quickBoot", "KEY_QUICK_BOOT", "b_quickBoot"],
+    ["batteryProtect", "KEY_BAT_PROTECT", "b_batteryProtect"],
     ["tapTare", "KEY_TAP_TARE", "b_tapTareEnabled"],
     ["tapTimer", "KEY_TAP_TIMER", "b_tapTimerEnabled"],
     ["driftCompensation", "KEY_DRIFT_MAX", "f_maxDriftCompensation"],
@@ -444,8 +468,7 @@ test("standard menu rows and settings defaults match firmware declarations and v
       return result.stack.at(-1) ? { ...result, lines: [...result.lines, line] } : result;
     }, { stack: [true], lines: [] });
     assert.equal(visible.stack.length, 1);
-    const omitted = id === "connections" ? source.match(/return getMenuSize\(connectionsMenu\) - \(customBuildRelinkAvailable\(\) \? 0 : (\d+)\);/)[1] :
-      id === "power" ? source.match(/return getMenuSize\(powerMenu\) - \(b_hasFuelGauge \? 0 : (\d+)\);/)[1] : 0;
+    const omitted = id === "connections" ? source.match(/return getMenuSize\(connectionsMenu\) - \(customBuildRelinkAvailable\(\) \? 0 : (\d+)\);/)[1] : 0;
     const pointers = [...visible.lines.join("\n").matchAll(/&(menu\w+)/g)];
     const rows = (omitted ? pointers.slice(0, -Number(omitted)) : pointers).map((match) => {
       const name = declarations.get(match[1]);

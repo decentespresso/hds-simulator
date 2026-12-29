@@ -3,7 +3,7 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const [plugin, stagedData] = process.argv.slice(2);
-if (!plugin || !stagedData) throw Error('Pass plugins/hds-drs and the main build custom-data directory');
+if (!plugin || !stagedData) throw Error('Pass plugins/hds-drs and the staged stock filesystem directory');
 const external = join(plugin, 'external');
 const wifi = join(stagedData, 'apps/hds-drs');
 const src = new URL('../examples/hds-simulator/src/', import.meta.url);

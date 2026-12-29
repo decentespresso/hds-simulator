@@ -92,7 +92,7 @@ export function presentState(state) {
   ) :
     menuIds.includes(state.screen) ? `HDS ${category} menu, ${selected}` : `HDS ${state.screen}, ${state.weight.toFixed(1)} grams`;
   element('oled').setAttribute('aria-label', oledLabel);
-  if (state.scale) presentScale(state);
+  presentScale(state);
   updateNumberButtons();
 }
 

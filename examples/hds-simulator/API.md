@@ -57,8 +57,8 @@ page gets a new ID. Enumerate again after reloads.
 
 `snapshot` includes the screen, demo `buttonFeedback` mode, virtual time,
 gross/net weight, pouring, timer, menu rows/selection, icons, settings,
-held buttons, prompt, and feedback.
-`ui` includes `playing`, `view` (`detail` or `full`), `clean`, and `fields`/
+held buttons, prompt, feedback and the simulated `scale` and `drs` readouts.
+`ui` includes `playing`, `view` (`detail`, `full` or `oled`), `clean`, and `fields`/
 `buttons` keyed by their IDs. Fields expose `{value, enabled}`; physical
 buttons also expose `held`. The prompt field is a draft; `snapshot.prompt`
 is the text actually sent to the simulated scale.
@@ -93,18 +93,19 @@ Field IDs:
 - Booleans: `ble-enabled`, `ble-connected`, `wifi-enabled`, `wifi-connected`,
   `usb-present`, `charging`.
 - `prompt`: a draft of 0-128 printable ASCII characters.
-- `scene`: `boot`, `weighing`, `main`, `scale`, `connections`, `display`,
-  `power`, or `info`.
+- `scene`: `boot`, `weighing`, `main`, `scale`, `connections`, `drs`, `display`,
+  `power`, `grinder`, or `info`.
 - `button-feedback`: `firmware` (default), `icons`, `lines`, or `xor`, matching the demo's Session selector.
   Read it through `state.get` or `controls.describe`. It survives simulated
-  restart but resets to `icons` on reload or Reset Defaults. This presentation
+  restart but resets to `firmware` on reload or Reset Defaults. This presentation
   preference is not included in firmware-style `settings.get`.
 
 Button IDs:
 
 `tare`, `pour`, `setup-boot`, `reset-defaults`, `clear-prompt`, `show-prompt`,
-`play-pause`, `step`, `restart`, `view-detail`, `view-full`, `clean-view`,
-`exit-clean`, `double-tap`, `triple-tap`, `circle`, `square`.
+`play-pause`, `step`, `restart`, `view-detail`, `view-full`, `view-oled`, `clean-view`,
+`exit-clean`, `double-tap`, `triple-tap`, `circle`, `square`, `action-circle`,
+`action-square`, `both`, `follow-recipe`. Only `circle` and `square` support holds.
 
 Numeric step buttons are `weight-step-up`, `weight-step-down`,
 `pour-rate-step-up`, and `pour-rate-step-down`. Each activation changes the
@@ -123,7 +124,8 @@ no setting-write bypass. The full current settings are always readable.
 
 For repeatable holds and chords, pause first. For example, send `button.down`
 for both `circle` and `square`, `clock.advance` by 500 ms, then `button.up` for
-both. This opens Main when USB is present. A 900 ms single-button hold follows
+both. This opens Main when USB is present and neither integration is active.
+With DRS active, use USB standby or `setup-boot` for Main. A 900 ms single-button hold follows
 the firmware long-press behavior. Keep the same controller socket open during
 the sequence. `clock.advance` renders immediately, including in clean view;
 live playback uses the browser's animation scheduling.

@@ -100,25 +100,32 @@ function leave() {
 function renderFrame(f) {
   const done = f.phase === 3;
   const recipe = current.recipe;
+  const preview = !f.mode && recipe && f.phase === 0 && (f.start === 1 || f.start === 2);
+  if (preview) {
+    const first = recipe.steps[0];
+    f = { ...f, step:1, target:first.target_dg / 10, remaining:first.seconds * 1000 };
+  }
   const step = recipe?.steps[f.step - 1];
   const draining = recipe && f.guide === 6;
-  const guided = !!(f.phase === 2 && !f.mode && (draining || step && (f.guide === 4 || f.guide === 5)));
+  const guided = !!(preview || f.phase === 2 && !f.mode && (draining || step && (f.guide === 4 || f.guide === 5)));
   const valve = guided && step ? valveTime(step) : 0;
   const closing = valve && f.remaining > (step.seconds - valve) * 1000;
   if (connected && live) {
     if (done || f.guide === 6) brewAids.cue('end');
-    else if (f.phase === 2 && f.step) brewAids.cue(closing ? 'valve' : f.step, closing || f.guide === 5);
+    else if (!guided && f.phase === 2 && f.step) brewAids.cue(f.step, f.guide === 5);
     brewAids.run(!done);
   }
   const samples = f.id && shot?.id === f.id ? shot.samples : [];
   const time = done ? f.seconds : (drsTimerElapsed(f.now, f) ?? 0) / 1000;
-  const elapsed = samples.at(-1)?.timer_elapsed_ms;
+  const latest = samples.at(-1);
+  const elapsed = latest?.timer_elapsed_ms;
   const ghost = current.reference?.shot;
   const comparison = ghost && (done ? ghost.result.weight_g : drsReferenceWeight(displaySeries(ghost.samples), elapsed));
   const free = drsWeightTarget(targets.pour, f.dose_g || f.pour);
   const target = ghost ? comparison : done && recipe ? water(recipe) : f.mode || recipe || f.guide ? f.target || null :
     waterTarget ?? free?.target_g;
-  const tip = !done && f.sample_ms != null && samples.at(-1)?.timestamp === f.sample_ms ?
+  const recent = latest && drsElapsed(f.now,latest.timestamp) <= 3 * (f.interval ?? 100);
+  const tip = !done && latest && (latest.timestamp === f.sample_ms || f.status && recent) ?
     displaySeries(samples).at(-1) : null;
   const weight = tip?.weight_g ?? f.weight;
   const flow = done ? f.result.average_flow_g_s : tip?.flow_g_s ?? f.flow;
@@ -137,7 +144,8 @@ function renderFrame(f) {
   $('delta').classList.toggle('inRange', difference != null && Math.abs(difference) <=
     (practice ? targets.flow.tolerance : recipe || f.mode ? 2 : targets.pour.below));
   $('instrument').classList.toggle('guided',guided);
-  $('livePace').hidden = !guided;
+  $('livePace').hidden = !guided && (!practice || done);
+  if (practice && !done) showPracticePace(f,flow,recent);
   if (guided && draining) {
     $('stepLabel').textContent = 'All steps complete';
     if ($('cue').textContent !== 'Drawdown') $('cue').textContent = 'Drawdown';
@@ -146,7 +154,7 @@ function renderFrame(f) {
     $('next').textContent = 'Stop recording when drained';
     showPaceBar(0,flow,'Draining');
   } else if (guided) {
-    showGuide(f,recipe,step,weight,flow,closing);
+    showGuide(f,recipe,step,preview && f.start === 1 ? 0 : weight,flow,closing);
   } else {
     const cue = f.cue || (f.guide === 5 ? 'Wait' : 'Pour');
     $('cue').textContent = done ? (recipe ? recipeResult(difference) : 'Brew complete') : f.guide === 6 ? 'Drawdown' :
@@ -167,25 +175,35 @@ function renderFrame(f) {
     done && f.mode && f.first_drop_ms != null ? 'First drop ' + (f.first_drop_ms / 1000).toFixed(1) + ' s' :
     current.mode === 'Pour-over' && target ? 'Tolerance ±' + targets.pour.below + ' g' :
     f.dose_g ? 'Dose ' + f.dose_g + ' g' : '';
-  advanceGauge(done ? f : { ...f, weight, flow }, target, done, step);
+  advanceGauge(done ? f : { ...f, weight:preview ? 0 : weight, flow }, target, done, step);
   $('stop').hidden = done;
   $('done').hidden = !done;
   if (done) showRecovery();
   const targetG = ghost || practice || f.guide ? null : target;
-  const plan = recipe ? current.plan : f.mode ? espressoPace(f, targetG, current.paceSeconds) : null;
+  const plan = practice ? practicePlan(targets.flow.target, elapsed) :
+    recipe ? current.plan : f.mode ? espressoPace(f, targetG, current.paceSeconds) : null;
   current.graph = { recipe, plan, targetG };
   $('reference').hidden = !ghost && !plan;
   $('reference').classList.toggle('both', !!(ghost || plan?.flow.length));
-  $('reference').textContent = ghost ? 'Ghost' : recipe ? 'Plan' : 'Est. pace ' + current.paceSeconds + ' s';
-  updateGraph(samples, done);
+  $('reference').textContent = practice ? 'Ideal' : ghost ? 'Ghost' : recipe ? 'Plan' : 'Est. pace ' + current.paceSeconds + ' s';
+  updateGraph(samples, done, f.interval);
 }
 
-function pourRate(f, step, weight) {
+function pourRate(f, recipe) {
+  const step = recipe.steps[f.step - 1];
   if (!step?.seconds || !step.target_dg || f.mode || f.phase !== 2 || !f.trun || f.guide !== 4 ||
-      f.sample_ms == null || f.reached || f.over || f.flow <= .15 || f.target !== step.target_dg / 10) return 0;
+      f.reached || f.over || f.target !== step.target_dg / 10) return 0;
   const pace = drsRecipeStepPace(step);
   const left = f.remaining / 1000 - (step.seconds - pace);
-  return left > 0 && left <= pace && f.target > weight ? (f.target - weight) / left : 0;
+  const duration = pace - valveTime(step);
+  if (!(left > 0 && left <= duration)) return 0;
+  const previous = recipe.steps.slice(0,f.step - 1).findLast(s=>s.target_dg);
+  return (step.target_dg - (previous?.target_dg ?? 0)) / 10 / duration;
+}
+
+function practicePlan(rate, elapsed = 0) {
+  const durationMs = Math.max(30000, Math.ceil((elapsed + 1000) / 10000) * 10000);
+  return { durationMs, weight: [[0, 0], [durationMs, rate * durationMs / 1000]], flow: [[0, rate], [durationMs, rate]] };
 }
 
 function espressoPace(f, targetG, seconds) {
@@ -196,13 +214,13 @@ function espressoPace(f, targetG, seconds) {
 }
 
 const smoothingKey = 'sofronio.flow-smoothing-ms';
-const smoothingLevels = new Map([[0,'Off'], [200,'Light'], [400,'Normal'], [800,'Strong']]);
+const smoothingLevels = Array.from({length:9}, (_,i) => i * 200);
 let smoothingMs = 400;
 let displayCache = new WeakMap();
 let liveDisplay;
 
 function setSmoothing(value) {
-  if (!smoothingLevels.has(value)) return;
+  if (!smoothingLevels.includes(value)) return;
   smoothingMs = value;
   displayCache = new WeakMap();
   liveDisplay = null;
@@ -249,31 +267,44 @@ function displaySeries(samples) {
   return series;
 }
 
-let lastTip;
-function updateGraph(samples, done) {
+let graphMotion;
+
+function graphPosition(now) {
+  const { from, to, start, duration } = graphMotion;
+  if (!duration || now >= start + duration) return to;
+  return from + (to - from) * Math.max(0, now - start) / duration;
+}
+
+function updateGraph(samples, done, interval = 100) {
   const tip = samples.at(-1);
-  if (!done && tip && lastTip === tip) return;
-  lastTip = tip;
+  const key = shot?.[drsCaptureKey];
+  const last = graphMotion?.key === key && graphMotion?.tip;
+  if (!done && tip && last && last.timestamp === tip.timestamp &&
+      last.timer_elapsed_ms === tip.timer_elapsed_ms) return;
   cancelAnimationFrame(drawId);
   const start = performance.now();
-  const animate = !done && tip && tip.segment === samples.at(-2)?.segment &&
+  const to = samples.length - 1;
+  const animate = !done && to > 0 && drsSamplesContinuous(samples[to - 1], tip) &&
     !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const resume = animate && last && last.timestamp === samples[to - 1].timestamp;
+  const from = resume ? Math.max(to - 2, graphPosition(start)) : to - 1;
+  graphMotion = { key, tip, from, to, start, duration: animate ? interval : 0 };
   const draw = now => {
-    const fraction = animate ? Math.min(1, Math.max(0, now - start) / 100) : 1;
-    drawGraph(fraction);
-    if (live && fraction < 1) drawId = requestAnimationFrame(draw);
+    drawGraph(now);
+    if (live && graphPosition(now) < to) drawId = requestAnimationFrame(draw);
   };
   drawId = requestAnimationFrame(draw);
 }
 
-function drawGraph(fraction = 1) {
+function drawGraph(now = performance.now()) {
   if (!live) return;
-  plot($('graph'), shot?.id === plottedId ? shot.samples : [], current.reference?.shot.samples, current.graph, fraction);
+  plot($('graph'), shot?.id === plottedId ? shot.samples : [], current.reference?.shot.samples, current.graph,
+    graphMotion && graphPosition(now));
 }
 
 function graphRange(series, ghost, { recipe, plan, targetG }, fraction = 1) {
   let duration = Math.max(30000, plan?.durationMs || 0);
-  const goal = recipe ? water(recipe) : targetG;
+  const goal = recipe ? water(recipe) : targetG ?? plan?.weight.at(-1)?.[1];
   const base = goal ? goal * (recipe && plan ? 1.08 : 1.25) : 40;
   let min = 0, max = base;
   let peak = recipe ? 12 : 4;
@@ -312,7 +343,7 @@ function movingTip(points, fraction) {
     weight_g: at('weight_g'), flow_g_s: at('flow_g_s') };
 }
 
-function plot(canvas, samples, ghost, graph, fraction = 1) {
+function plot(canvas, samples, ghost, graph, position = samples.length - 1) {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const ratio = window.devicePixelRatio || 1;
   if (canvas.width !== Math.round(w * ratio)) canvas.width = Math.round(w * ratio);
@@ -324,7 +355,10 @@ function plot(canvas, samples, ghost, graph, fraction = 1) {
   const style = getComputedStyle(canvas);
   const color = key => style.getPropertyValue('--' + key).trim();
   const { recipe, plan } = graph;
-  const series = displaySeries(samples);
+  const points = displaySeries(samples);
+  const end = Math.ceil(position);
+  const series = end < points.length - 1 ? points.slice(0, end + 1) : points;
+  const fraction = 1 + position - end;
   const tip = movingTip(series, fraction);
   const reference = ghost ? displaySeries(ghost) : [];
   const { duration, low, high, rate } = graphRange(series, reference, graph, fraction);
@@ -499,7 +533,7 @@ function makePourChimes(report) {
       if (!preview) stop();
       direction = preview ? null : key;
       since = now;
-    } else if (now-since >= 800 && now-lastTone >= 2500 && audio?.state === 'running') {
+    } else if (now-since >= 400 && now-lastTone >= 2500 && audio?.state === 'running') {
       play(audio,key,volume);
       lastTone = now;
     }
@@ -530,6 +564,9 @@ function makeBrewAids() {
     $('liveCues')?.classList.toggle('enabled',on('sound') || on('vibration') || on('pace'));
     if (!dialog?.open) return;
     $('paceOptions').hidden = !on('pace');
+    const training = live ? practice : mode === 'Practice';
+    $('cue-tolerance').parentElement.hidden = !!training;
+    $('paceState').textContent = !available.pace ? 'Unavailable' : training ? '±' + targets.flow.tolerance + ' g/s' : '';
     for (const name of Object.keys(levels)) {
       const value = (name === 'tolerance' ? '±' : '') + levels[name] + '%';
       $(name+'Value').textContent = value;
@@ -537,7 +574,7 @@ function makeBrewAids() {
     }
     $('trySlow').disabled = $('tryFast').disabled = !levels.volume;
     $('tryCue').disabled = !on('sound') && !on('vibration');
-    $('awakeState').textContent = !available.awake ? window.isSecureContext ? 'Unavailable' : 'Requires HTTPS' :
+    if ($('awakeState')) $('awakeState').textContent = !available.awake ? window.isSecureContext ? 'Unavailable' : 'Requires HTTPS' :
       !enabled.awake ? '' : lock ? 'Active' : wakeStatus;
   }
 
@@ -643,7 +680,7 @@ function makeBrewAids() {
           ${slider('volume','Volume',0,100)}${slider('tolerance','Tolerance',5,20)}
           <div class="tools">${test('trySlow','Too slow')}${test('tryFast','Too fast')}</div>
         </div>
-        ${row('awake','Keep screen awake','sun')}
+        ${onScale && !window.isSecureContext ? '' : row('awake','Keep screen awake','sun')}
         <div id="cueMessage" role="status"></div>`;
       document.body.append(dialog);
       $('closeAids').onclick = () => dialog.close();
@@ -668,6 +705,7 @@ function makeBrewAids() {
         };
       }
       for (const name of Object.keys(enabled)) {
+        if (!$('cue-'+name)) continue;
         $('cue-'+name).onchange = event => {
           report('');
           enabled[name] = event.target.checked;
@@ -693,11 +731,10 @@ function makeBrewAids() {
   return {
     open, run, unlock,
     get tolerance() { return levels.tolerance/100; },
-    pace(target,flow,quiet=false) {
-      const limit = target * this.tolerance;
+    pace(target,flow,limit=target*this.tolerance) {
       const state = !target ? 'hold' : flow < target-limit ? 'slow' : flow > target+limit ? 'fast' : 'right';
       if (on('pace') && visible && running && levels.volume) {
-        const alert = !quiet && (state === 'slow' || state === 'fast');
+        const alert = state === 'slow' || state === 'fast';
         chimes.update(audio,alert ? state : null,levels.volume);
       }
       return state;

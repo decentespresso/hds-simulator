@@ -27,6 +27,8 @@ const check = (condition, message) => { assert(condition, message); checks++; };
 const invert = value => value === 186 ? 40 : 186;
 const leftStrip = index => index % 128 < 12;
 const rightStrip = index => index % 128 >= 115 && index % 128 < 127;
+const firmwareLeft = index => index % 128 < 8;
+const firmwareRight = index => index % 128 >= 119 && index % 128 < 127;
 const current = page => page.evaluate(async () => (await import('./src/app.mjs')).getSnapshot());
 const step = (page, ms) => page.evaluate(async ms => (await import('./src/app.mjs')).advanceTime(ms), ms);
 const pixels = page => page.locator('#oled').evaluate(canvas => Array.from(canvas.getContext('2d').getImageData(0, 0, 128, 64).data).filter((_, index) => index % 4 === 0));
@@ -100,8 +102,8 @@ async function screens(page, variant, viewport, touch) {
   check((await current(page)).screen === 'weighing', `${label} boot follows virtual time`);
   const { firmwareVersion, buildDate, revision } = (await current(page)).info;
   if (variant === 'demo' || currentCheckout === root) {
-    check(firmwareVersion === 'FW: 3.1.18' && revision === '2b72104' && buildDate === 'Dec 14 2026', label+' DRS demo revision');
-    check((await page.locator('.version').textContent()).includes('3.1.18'),label+' matching header');
+    check(firmwareVersion === 'FW: 3.2.0' && revision === '4a4bafe' && buildDate === 'Dec 28 2026', label+' DRS demo revision');
+    check((await page.locator('.version').textContent()).includes('3.2.0'),label+' matching header');
     for (const [id, title, index] of [['drs','SofronioDRS',3],['grinder','Grind by weight',6]]) {
       await page.locator('#scene').selectOption('main');
       for (let i=0;i<index;i++) await press(page,'circle',touch);
@@ -110,6 +112,10 @@ async function screens(page, variant, viewport, touch) {
       await press(page,'square',touch);
       check((await current(page)).screen === id,label+' opens '+title);
       await screenshot(page,label+'-'+id+'.png');
+      if (id === 'drs') {
+        assert.deepEqual((await current(page)).menu.rows,['Enable DRS','Back']);
+        await press(page,'circle',touch);
+      }
       await press(page,'square',touch);
       check((await current(page)).menu.selected === index,label+' Back returns to '+title);
       await page.locator('#scene').selectOption(id);
@@ -152,6 +158,8 @@ async function screens(page, variant, viewport, touch) {
 }
 
 async function stockButtonFeedback(page, label, touch) {
+  const [left,right] = (await current(page)).info.firmwareVersion === 'FW: 3.2.0'
+    ? [firmwareLeft,firmwareRight] : [leftStrip,rightStrip];
   const scene = page.locator('#scene');
   await scene.selectOption('main');
   const exit = await pixels(page);
@@ -161,7 +169,7 @@ async function stockButtonFeedback(page, label, touch) {
   const scale = await pixels(page);
   await scene.selectOption('main');
   await page.locator('#circle').focus();
-  for (const [key, before, after, strip] of [['c', exit, scaleRow, leftStrip], ['s', scaleRow, scale, rightStrip]]) {
+  for (const [key, before, after, strip] of [['c', exit, scaleRow, left], ['s', scaleRow, scale, right]]) {
     await page.keyboard.down(key);
     assert.deepEqual(await pixels(page), before.map((value, index) => strip(index) ? invert(value) : value), `${label} renders the stock XOR strip for ${key}`);
     await page.keyboard.up(key);
@@ -298,7 +306,7 @@ async function standalone(page, url, label, touch) {
   await page.goto(url + '?drs=scale');
   await ready(page);
   const hit = id => press(page,id,touch);
-  check((await current(page)).buttonFeedback === 'lines' && !await page.locator('iframe').count(),label+' standalone XOR strips');
+  check((await current(page)).buttonFeedback === 'firmware' && !await page.locator('iframe').count(),label+' standalone firmware strips');
   await hit('both');
   check((await current(page)).screen === 'weighing',label+' exit to scale');
   await hit('both');
@@ -307,10 +315,10 @@ async function standalone(page, url, label, touch) {
   await page.locator('#circle').focus();
   await page.keyboard.down('c');
   const pressed = await pixels(page);
-  check(pressed.every((value,i)=>value === (leftStrip(i) ? invert(idlePreview[i]) : idlePreview[i])),label+' full-height Circle XOR');
+  check(pressed.every((value,i)=>value === (firmwareLeft(i) ? invert(idlePreview[i]) : idlePreview[i])),label+' full-height Circle XOR');
   await page.keyboard.down('s');
   const both = await pixels(page);
-  check(both.every((value,i)=>value === (rightStrip(i) ? invert(pressed[i]) : pressed[i])),label+' full-height Square XOR');
+  check(both.every((value,i)=>value === (firmwareRight(i) ? invert(pressed[i]) : pressed[i])),label+' full-height Square XOR');
   await step(page,500);
   await page.keyboard.up('c');
   await page.keyboard.up('s');
@@ -429,12 +437,29 @@ async function menuBrew(page, url) {
   await press(page,'reset-defaults');
   await step(page,1000);
   await page.locator('#scene').selectOption('drs');
-  for (const id of ['circle','square','circle','square','circle','square','circle','square']) {
-    await press(page,id);
+  async function choose(label) {
+    const { rows, selected } = (await current(page)).menu;
+    const target = rows.findIndex(row => row.startsWith(label));
+    check(target >= 0,'DRS offers '+label);
+    for (let i=0;i<(target-selected+rows.length)%rows.length;i++) await press(page,'circle');
+    await press(page,'square');
   }
+  await choose('Enable DRS');
+  await choose('Settings');
+  await choose('API');
+  await choose('Back');
+  await choose('Pour over');
+  await choose('Dose');
+  await choose('+');
+  await choose('Save');
+  await choose('Back');
+  await choose('Recipes');
+  for (let i=0;i<4;i++) await press(page,'circle');
+  await press(page,'square');
+  check((await current(page)).drs.name === 'Switch Hybrid','Menu chooses the fifth scale preset');
   await reload(page);
   const {settings} = await current(page);
-  check(settings.integration === 'drs' && settings.drsBle && settings.brew === 1 && settings.pourDose === 165,
+  check(settings.integration === 'drs' && settings.drsBle && settings.recipe === 5 && settings.pourDose === 165,
     'DRS menu settings survive reload');
   await page.locator('.drs-links a[href="?drs=ble"]').click();
   const dashboard = page.frameLocator('iframe');
@@ -442,7 +467,7 @@ async function menuBrew(page, url) {
   await page.waitForFunction(()=>document.querySelector('output').value === 'Dose');
   await press(page,'square');
   await dashboard.locator('#stop').waitFor();
-  check(await dashboard.locator('#runTitle').textContent() === 'Hoffmann 1-Cup','Square uses the saved OLED recipe');
+  check(await dashboard.locator('#runTitle').textContent() === 'Switch Hybrid','Square uses the saved OLED recipe');
   await press(page,'square');
   await dashboard.locator('#done').waitFor();
   await page.goto(url);
@@ -522,6 +547,8 @@ async function dashboard(page, url, type, viewport) {
     check(await el('#espresso').inputValue() === '18',label+' manual dose unchanged after profile');
     check(await el('#pour').isEnabled() && await el('#targetForm').count() === Number(!wifi),label+' scale controls');
     check(await el('#cueSettings').textContent() === 'Sound & brew cues',label+' sound settings');
+    check(await el('#smoothing').inputValue() === '400' && await el('#smoothing option').last().getAttribute('value') === '1600',
+      label+' smoothing defaults to 0.4 seconds and reaches 1.6 seconds');
     await capture('settings');
     await el('#cueSettings').click();
     await el('#cue-pace').check();
@@ -543,6 +570,13 @@ async function dashboard(page, url, type, viewport) {
     await picker.selectOption({label:'Hoffmann 1-Cup'});
     await el('#practice').click();
     check(await picker.isDisabled() && await el('#goalValue').isVisible(),label+' practice instead of recipe');
+    await el('#goalValue').fill('10');
+    await el('#start').click();
+    await el('#livePace').waitFor();
+    check(await el('#reference').textContent() === 'Ideal' && await el('#paceGoal').textContent() === 'Target 10.0 g/s',
+      label+' practice shows ideal and pace');
+    await el('#stop').click();
+    await el('#done').click();
     await el('#practice').click();
     check(await el('.preparation li').count() === 9,label+' quick recipe preview');
     check(await el('body').evaluate(body=>body.scrollWidth <= body.clientWidth),label+' quick recipe fits');
@@ -656,6 +690,7 @@ try {
     ['mobile', { width: 390, height: 844 }, true],
   ]) {
     const context = await browser.newContext({ viewport, deviceScaleFactor: 1, isMobile: touch, hasTouch: touch, reducedMotion:'reduce' });
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     context.on('request', request => { requests = [...requests, request.url()]; });
     context.on('page', page => {
       page.on('pageerror', error => { errors = [...errors, error.message]; });

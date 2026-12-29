@@ -1,4 +1,5 @@
 import { setIcon } from './icons.mjs';
+import { chordAllowed } from './buttons.mjs';
 
 const byId = id => document.getElementById(id);
 const titles = { quick: 'Quick menu', pour: 'Pour over', espresso: 'Espresso', settings: 'Settings',
@@ -20,18 +21,19 @@ export function presentScale(state) {
   const inMenu = screen === 'drs';
   const panel = menu.panel || 'quick';
   const picker = inMenu && panel === 'recipes';
-  const atRoot = inMenu && panel === 'quick' && !menu.parent;
+  const atRoot = inMenu && drs && panel === 'quick' && !menu.parent;
+  const standby = screen === 'charging' || screen === 'off';
   const both = byId('both');
   const shutdown = weighing && state.now < state.shutdownUntil;
-  const command = inMenu ? atRoot ? 'Exit' : 'Back' : scale.busy || shutdown ? 'Cancel' : 'Menu';
-  const icon = command === 'Menu' ? 'List' : command === 'Back' ? 'ChevronLeft' : 'X';
+  const command = inMenu ? atRoot ? 'Exit' : 'Back' : scale.busy || shutdown ? 'Cancel' : standby ? 'Setup' : 'Menu';
+  const icon = command === 'Menu' || command === 'Setup' ? 'List' : command === 'Back' ? 'ChevronLeft' : 'X';
   if (both.firstElementChild.dataset.icon !== icon) setIcon(both.firstElementChild,icon);
   both.lastElementChild.textContent = command;
   both.title = 'Hold both buttons: ' + command;
   byId('scene').disabled = !!scale.busy;
   byId('tare').disabled = screen !== 'weighing' || !!scale.busy || !!shutdown;
   if (scale.busy) byId('double-tap').disabled = true;
-  both.disabled = !inMenu && screen !== 'weighing';
+  both.disabled = !chordAllowed(state);
   for (const id of ['pour','pour-rate','weight']) byId(id).disabled = !!scale.following;
   byId('follow-recipe').hidden = !(weighing && drs.name && !scale.result);
   byId('follow-recipe').disabled = scale.phase !== 'waiting' && !scale.following;
@@ -44,7 +46,8 @@ export function presentScale(state) {
     action('square','Power off');
   } else if (inMenu) {
     byId('screen-label').textContent = (drs ? titles[panel] : 'SofronioDRS').toUpperCase();
-    byId('oled').setAttribute('aria-label', picker ? menu.rows.join(', ') + ', hold both to go back' : titles[panel] + ', ' + menu.rows[menu.selected]);
+    byId('oled').setAttribute('aria-label', picker ? menu.rows.join(', ') + ', hold both to go back' :
+      (drs ? titles[panel] : 'SofronioDRS') + ', ' + menu.rows[menu.selected]);
     action('circle', 'Next', 'Previous');
     action('square', picker ? 'Use recipe' : 'Select', command);
   } else if (weighing) {
@@ -58,6 +61,10 @@ export function presentScale(state) {
     const resultAction = scale.result?.repeatRecipe ? 'Next dose' : 'Done';
     action('square', scale.result ? resultAction : state.timerRunning ? 'Stop' : scale.busy ? 'Cancel' : 'Start',
       state.timerRunning ? 'Cancel brew' : scale.busy ? 'Cancel' : scale.result ? resultAction : 'Recipes');
+  } else if (standby) {
+    const wake = state.settings.quickBoot ? 'Wake' : 'Hold to wake';
+    action('circle',wake);
+    action('square',wake);
   } else {
     action('circle',screen === 'weighing' ? 'Tare' : 'Next');
     action('square',screen === 'weighing' ? 'Timer' : 'Select');

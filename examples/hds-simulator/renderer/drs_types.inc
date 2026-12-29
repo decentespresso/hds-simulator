@@ -54,6 +54,89 @@ inline bool drsGuideGhostWeight(const DrsGuideGhost &ghost, uint32_t elapsedMs, 
   return true;
 }
 
+inline uint16_t drsGuidePreviousTargetDg(const DrsGuideRecipe &recipe, uint8_t step) {
+  for (uint8_t i = step; i > 0; --i) {
+    if (const auto target = recipe.steps[i - 1].targetDg) return target;
+  }
+  return 0;
+}
+
+enum class DrsPanel : uint8_t { Quick, Recipes, Pour, Espresso, Settings, Profiles, Startup, Edit };
+enum class DrsField : uint8_t { PourDose, EspressoDose, PourRatio, EspressoRatio };
+
+struct DrsControls {
+  DrsPanel panel = DrsPanel::Quick;
+  DrsField field = DrsField::PourDose;
+  uint8_t row = 0;
+  uint8_t preview = 0;
+  uint8_t remembered = 0;
+  uint8_t startup = 0;
+  uint8_t pourRatio = 160;
+  uint64_t completed = 0;
+  uint32_t previousShot = 0;
+  int draft = 0;
+  bool largeStep = false;
+  bool shortcut = false;
+  bool confirming = false;
+  bool discard = false;
+  bool bootMenu = false;
+  bool untouched = false;
+  bool localPour = false;
+
+  void open(DrsPanel next, uint8_t selected = 0) {
+    panel = next;
+    row = selected;
+    shortcut = false;
+    untouched = false;
+  }
+
+  void edit(DrsField key, int value) {
+    open(DrsPanel::Edit, 1);
+    field = key;
+    draft = value;
+    largeStep = false;
+  }
+
+  int step() const {
+    return (field == DrsField::EspressoRatio ? 1 : 5) * (largeStep ? 10 : 1);
+  }
+
+  bool dose() const {
+    return field == DrsField::PourDose || field == DrsField::EspressoDose;
+  }
+
+  void adjust() {
+    if (row == 3) {
+      largeStep = !largeStep;
+      return;
+    }
+    const int lower = field == DrsField::PourRatio ? 100 : 10;
+    const int upper = dose() ? 1000 : field == DrsField::PourRatio ? 250 : 40;
+    const int next = draft + (row == 1 ? step() : -step());
+    draft = next < lower ? lower : next > upper ? upper : next;
+  }
+};
+
+constexpr DrsGuideRecipe drsGuidePresets[] = {
+  {"Hoffmann 1-Cup", 150, 9, DrsGuideTiming::Time,
+   {{500, 10, 10, "Bloom"}, {0, 35, 0, "Swirl gently"}, {1000, 15, 15, ""}, {0, 10, 0, ""}, {1500, 10, 10, ""},
+    {0, 10, 0, ""}, {2000, 10, 10, ""}, {0, 10, 0, ""}, {2500, 10, 10, ""}}},
+  {"Kasuya 4:6", 200, 5, DrsGuideTiming::Time,
+   {{500, 45, 0, ""}, {1200, 45, 0, ""}, {1800, 40, 0, ""}, {2400, 30, 0, ""}, {3000, 50, 0, ""}}},
+  {"Howell V60", 260, 11, DrsGuideTiming::Time,
+   {{650, 15, 15, "Pour in circles"}, {0, 15, 0, ""}, {1300, 15, 15, ""}, {0, 15, 0, ""}, {1950, 15, 15, ""},
+    {0, 15, 0, ""}, {2600, 15, 15, ""}, {0, 15, 0, ""}, {3250, 15, 15, ""}, {0, 15, 0, ""}, {3900, 15, 15, ""}}},
+  {"Kurasu Wave", 150, 5, DrsGuideTiming::Time,
+   {{300, 10, 10, "Wet evenly"}, {0, 25, 0, "Let bloom"}, {1500, 30, 30, "Slow circles"},
+    {0, 40, 0, "Let bed fall"}, {2500, 20, 20, "Final 100 g"}}},
+  {"Switch Hybrid", 200, 5, DrsGuideTiming::Time,
+   {{1600, 25, 25, "Open: pour half"}, {0, 20, 0, "Leave open"}, {3200, 25, 25, "Close, then pour"},
+    {0, 50, 0, "Steep closed"}, {0, 5, 0, "Open valve now"}}},
+  {"Chemex 3-Cup", 260, 7, DrsGuideTiming::Time,
+   {{1000, 15, 15, "Wet the whole bed"}, {0, 45, 0, ""}, {2000, 15, 15, "Circle out"}, {0, 45, 0, ""},
+    {3000, 15, 15, "Circle out"}, {0, 45, 0, ""}, {3900, 15, 15, "Finish at 390 g"}}},
+};
+
 constexpr unsigned long HDS_DRS_FLOW_GAP_MS = 350;
 
 constexpr float HDS_DRS_TARGET_WARNING_G = 2.0f;

@@ -14,7 +14,7 @@ unsigned long simNow = 0;
 String simVersion, simDate, simRevision, simDeviceName, simSsid, simIp, simWifiMode;
 bool simBleConnected = false, simCircle = false, simSquare = false, simUsb = false;
 bool simCharging = false, simWifiConnected = false, simWifiCredentials = false;
-bool simButtonLines = false, simMenuXor = false, simMenuIcons = false, simMenuFrame = false;
+bool simButtonLines = false, simMenuXor = false, simMenuIcons = false;
 int simBatteryPercent = 75;
 unsigned long simTimerSeconds = 0;
 bool b_negativeWeight = false, b_timeOnTop = false, b_screenFlipped = false;
@@ -92,15 +92,11 @@ struct {
 #define LINE3 simDate.c_str()
 #define GIT_REV simRevision.c_str()
 #define HDS_SIM_DRAW_MENU_INDICATORS drawSelectedMenuButtonIndicators
-void drawSelectedMenuButtonIndicators();
+void drawSelectedMenuButtonIndicators(int width);
 #include "production.inc"
 
 void NativeDisplay::drawXBM(int x, int y, int width, int height, const uint8_t *bitmap) {
   const bool buttonBitmap = bitmap == image_circle || bitmap == image_square;
-  if (simMenuFrame && simMenuIcons && buttonBitmap) {
-    u8g2_DrawXBM(&display, LCDWidth - width, bitmap == image_circle ? 24 : 48, width, height, bitmap);
-    return;
-  }
   if (simButtonLines && buttonBitmap) {
     const uint8_t drawColor = u8g2_GetDrawColor(&display);
     setDrawColor(2);
@@ -120,16 +116,46 @@ void NativeDisplay::drawXBM(int x, int y, int width, int height, const uint8_t *
   u8g2_DrawXBM(&display, x, y, width, height, bitmap);
 }
 
-void drawSelectedMenuButtonIndicators() {
-  if (simMenuXor || simMenuIcons) {
-    if (simMenuIcons && t_actionMessageDelay > 0) return;
+void drawMenuSidebar(int width) {
+  const auto buffer = u8g2_GetBufferPtr(&u8g2.display);
+  uint64_t occupied = 0;
+  for (int y = 16; y < LCDHeight; ++y) {
+    const int row = b_screenFlipped ? y : LCDHeight - 1 - y;
+    for (int x = 0; x < 15; ++x) {
+      const int column = b_screenFlipped ? LCDWidth - 1 - x : x;
+      if (buffer[column + (row / 8) * LCDWidth] & (1 << (row % 8))) {
+        occupied |= uint64_t{1} << y;
+        break;
+      }
+    }
+  }
+  const auto fits = [occupied](int y) { return !((occupied >> y) & 0xffff); };
+  int squareY = 48;
+  while (squareY > 32 && !fits(squareY)) --squareY;
+  int circleY = 24;
+  if (circleY + 16 >= squareY || !fits(circleY)) {
+    circleY = 16;
+    while (circleY + 16 < squareY && !fits(circleY)) ++circleY;
+  }
+  if (circleY + 16 >= squareY) return drawMenuButtonIndicators(width);
+  u8g2.setBitmapMode(1);
+  if (simCircle) u8g2.drawXBM(113, circleY, 15, 16, image_circle);
+  if (simSquare) u8g2.drawXBM(114, squareY, 14, 16, image_square);
+  u8g2.setBitmapMode(0);
+}
+
+void drawSelectedMenuButtonIndicators(int width) {
+  if (!simCircle && !simSquare) return;
+  if (simMenuIcons) {
+    if (t_actionMessageDelay == 0) drawMenuSidebar(width);
+  } else if (simMenuXor) {
     u8g2.setBitmapMode(1);
-    u8g2.setDrawColor(simMenuXor ? 2 : 1);
+    u8g2.setDrawColor(2);
     drawButton();
     u8g2.setDrawColor(1);
     u8g2.setBitmapMode(0);
   } else if (t_actionMessageDelay == 0 || (!simButtonLines && actionMessage != "Exit Menu")) {
-    drawMenuButtonIndicators();
+    drawMenuButtonIndicators(simButtonLines ? 12 : width);
   }
 }
 
@@ -182,9 +208,9 @@ void configureSnapshot() {
   simButtonLines = buttonFeedback == JsonString("lines");
   simMenuXor = buttonFeedback == JsonString("xor");
   simMenuIcons = buttonFeedback == JsonString("icons");
-  simVersion = readText(info["firmwareVersion"], "FW: 3.1.17");
-  simDate = readText(info["buildDate"], "Nov 20 2026");
-  simRevision = readText(info["revision"], "1efca39");
+  simVersion = readText(info["firmwareVersion"], "FW: 3.2.0");
+  simDate = readText(info["buildDate"], "Dec 28 2026");
+  simRevision = readText(info["revision"], "4a4bafe");
   simDeviceName = readText(info["deviceName"], "hds-simulator");
   simSsid = readText(info["ssid"], "N/A");
   simIp = readText(info["ip"], "0.0.0.0");
@@ -249,12 +275,6 @@ void drawWeighing() {
   } while (u8g2.nextPage());
 }
 
-void drawMenuFrame() {
-  simMenuFrame = true;
-  showMenu();
-  simMenuFrame = false;
-}
-
 extern "C" const uint8_t *hdsRender(const char *json) {
   static bool initialized = false;
   static uint8_t output[128 * 64];
@@ -274,7 +294,7 @@ extern "C" const uint8_t *hdsRender(const char *json) {
   u8g2_SetFontMode(&u8g2.display, 1);
   u8g2.setDrawColor(1);
   const String screen = readText(input["screen"], "weighing");
-  if (t_actionMessageDelay > 0) drawMenuFrame();
+  if (t_actionMessageDelay > 0) showMenu();
   else if (screen == "boot" || screen == "logo") {
     b_showNumber = false;
     renderBootLogo();
@@ -291,9 +311,10 @@ extern "C" const uint8_t *hdsRender(const char *json) {
   else if (screen == "charging") {
     t_oled_refresh = static_cast<uint32_t>(simNow - 1000UL);
     chargingOLED(simBatteryPercent, f_batteryVoltage);
-  } else if (screen == "sofronio") drawSofronio();
+  } else if (screen == "drs" && !input["menu"]["panel"].isNull()) drawSofronioMenu();
+  else if (screen == "sofronio" || (screen == "weighing" && !input["drs"].isNull() && !b_shutdownFailBle)) drawSofronio();
   else if (screen == "weighing") drawWeighing();
-  else drawMenuFrame();
+  else showMenu();
   const auto buffer = u8g2_GetBufferPtr(&u8g2.display);
   for (int y = 0; y < 64; ++y) {
     for (int x = 0; x < 128; ++x) output[y * 128 + x] = (buffer[x + (y / 8) * 128] >> (y % 8)) & 1;

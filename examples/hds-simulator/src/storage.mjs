@@ -14,6 +14,7 @@ export const defaults = Object.freeze({
   bleButtons: false,
   autoSleep: true,
   quickBoot: false,
+  batteryProtect: false,
   tapTare: false,
   tapTimer: false,
   driftCompensation: 0.05,
@@ -22,13 +23,15 @@ export const defaults = Object.freeze({
 });
 
 export const startupOptions = Object.freeze({ last: "Last used", pour: "Free pour", espresso: "Espresso", menu: "Quick menu" });
-const scaleDefaults = Object.freeze({ ...defaults, integration: "drs", espresso: false,
-  startup: "last", lastBrew: "menu", recipe: 0, lastRecipe: 0, pourRatio: 160 });
+const scaleDefaults = Object.freeze({ ...defaults, integration: "drs" });
 
 export function validateSettings(value, standalone = false) {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const settings = { ...(standalone ? scaleDefaults : defaults) };
   if (standalone && source.rememberBrew === false) settings.startup = "menu";
+  if (!Object.hasOwn(source, "recipe") && Number.isInteger(source.brew) && source.brew >= 1 && source.brew <= 3) {
+    settings.recipe = settings.lastRecipe = source.brew;
+  }
   for (const [key, fallback] of Object.entries(settings)) {
     const candidate = Object.hasOwn(source, key) ? source[key] : fallback;
     const valid = typeof fallback === "boolean" ? typeof candidate === "boolean" :

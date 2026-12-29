@@ -4,7 +4,8 @@ const fieldTypes = Object.freeze({
   'usb-present': 'boolean', charging: 'boolean', prompt: 'string', scene: 'enum', 'button-feedback': 'enum',
 });
 const buttonIds = Object.freeze(['tare', 'pour', 'setup-boot', 'reset-defaults', 'clear-prompt',
-  'show-prompt', 'play-pause', 'step', 'restart', 'view-detail', 'view-full', 'clean-view',
+  'show-prompt', 'play-pause', 'step', 'restart', 'view-detail', 'view-full', 'view-oled', 'clean-view',
+  'action-circle', 'action-square', 'both', 'follow-recipe',
   'exit-clean', 'double-tap', 'triple-tap', 'circle', 'square',
   'weight-step-up', 'weight-step-down', 'pour-rate-step-up', 'pour-rate-step-down']);
 const byId = id => document.getElementById(id);
@@ -38,7 +39,8 @@ export function createApiControls({ getSnapshot, isPlaying, setPlaying, advanceT
   const readButtons = () => buttonIds.map(id => ({ id, enabled: enabled(byId(id)),
     ...(['circle', 'square'].includes(id) ? { held: getSnapshot().held[id] } : {}) }));
   const getState = () => ({ snapshot: getSnapshot(), ui: {
-    playing: isPlaying(), view: byId('scale-window').classList.contains('detail') ? 'detail' : 'full',
+    playing: isPlaying(), view: byId('scale-window').classList.contains('oled-only') ? 'oled' :
+      byId('scale-window').classList.contains('detail') ? 'detail' : 'full',
     clean: document.body.classList.contains('clean'),
     fields: Object.fromEntries(Object.keys(fieldTypes).map(id => { const field = readField(id); return [id, { value: field.value, enabled: field.enabled }]; })),
     buttons: Object.fromEntries(readButtons().map(({ id, ...button }) => [id, button])),
@@ -63,18 +65,23 @@ export function createApiControls({ getSnapshot, isPlaying, setPlaying, advanceT
         if (field.type === 'boolean') element.checked = params.value;
         else element.value = String(params.value);
         element.dispatchEvent(new Event(field.type === 'number' || params.id === 'prompt' ? 'input' : 'change', { bubbles: true }));
+        if (params.id === 'weight' && document.activeElement === element && getSnapshot().scale.busy) {
+          element.dispatchEvent(new Event('change', { bubbles: true }));
+        }
       } else if (['button.press', 'button.down', 'button.up'].includes(method)) {
         if (!buttonIds.includes(params.id)) fail('Unknown button');
         const button = byId(params.id);
         if (!enabled(button)) fail(`Control is disabled: ${params.id}`, -32010);
         if (method !== 'button.press' && !['circle', 'square'].includes(params.id)) fail('Only physical buttons support holds');
-        if (['circle', 'square'].includes(params.id)) {
+        const physical = button.dataset.physical || params.id;
+        if (['circle', 'square'].includes(physical)) {
           const owner = `api:${params.controllerId}`;
-          if (method === 'button.press' && getSnapshot().held[params.id]) fail('Button is already held', -32011);
+          if (method === 'button.press' && getSnapshot().held[physical]) fail('Button is already held', -32011);
           const action = method === 'button.up' ? 'up' : 'down';
-          if (!buttons[action](params.id, owner)) fail('Button is not owned by this controller', -32011);
-          if (method === 'button.press') buttons.up(params.id, owner);
+          if (!buttons[action](physical, owner)) fail('Button is not owned by this controller', -32011);
+          if (method === 'button.press') buttons.up(physical, owner);
         } else {
+          if (params.id === 'both' && Object.values(getSnapshot().held).some(Boolean)) fail('Button is already held', -32011);
           if (params.id === 'show-prompt' && !/^[\x20-\x7e]{1,128}$/.test(byId('prompt').value)) fail('Prompt must contain 1-128 printable ASCII characters');
           button.click();
         }

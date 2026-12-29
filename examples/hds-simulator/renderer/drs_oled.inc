@@ -19,6 +19,7 @@ struct DrsRecipeOledFrame {
   char compactDetail[20];
   char secondary[20];
   char step[8];
+  char footer[18];
   uint16_t progressDg;
   uint16_t progressGoalDg;
   bool active;
@@ -41,6 +42,23 @@ static inline void formatDrsRecipeTimer(char (&timer)[8], unsigned long elapsed)
   snprintf(timer, sizeof(timer), "%02lu:%02lu", elapsed / 60, elapsed % 60);
 }
 
+static inline void drsNextAction(DrsRecipeOledFrame &frame, const DrsGuideSnapshot &guide) {
+  const auto *recipe = hdsDrsSelectedRecipe();
+  if (!recipe || !guide.step) return;
+  auto &text = frame.footer;
+  if (guide.step >= recipe->count) {
+    snprintf(text, sizeof(text), "> Let drain");
+    return;
+  }
+  const auto &next = recipe->steps[guide.step];
+  const auto target = next.targetDg;
+  if (!strcmp(next.cue, "Close, then pour")) snprintf(text, sizeof(text), "> Close valve");
+  else if (!strcmp(next.cue, "Open valve now")) snprintf(text, sizeof(text), "> Open valve");
+  else if (target) snprintf(text, sizeof(text), "> Pour %.*fg", target % 10 != 0, target / 10.0);
+  else if (*next.cue && strlen(next.cue) <= 12) snprintf(text, sizeof(text), "> %.12s", next.cue);
+  else snprintf(text, sizeof(text), "> Wait %us", next.seconds);
+}
+
 static inline DrsRecipeOledFrame makeDrsRecipeOledFrame(unsigned long now, const char *cue) {
   DrsRecipeOledFrame frame{};
   const auto guide = hdsDrsGuideStatus(now);
@@ -61,6 +79,7 @@ static inline DrsRecipeOledFrame makeDrsRecipeOledFrame(unsigned long now, const
     case DrsGuideDisplayPhase::Setup:
     case DrsGuideDisplayPhase::Ready:
       goal = guide.doseDg;
+      snprintf(frame.footer, sizeof(frame.footer), "%s", guide.name);
       showProgress = true;
       label = shownWeight > goal / 10.0f ? "CHECK DOSE" :
               shownWeight == goal / 10.0f ? "DOSE READY" : "ADD COFFEE";
@@ -104,16 +123,22 @@ static inline DrsRecipeOledFrame makeDrsRecipeOledFrame(unsigned long now, const
     case DrsGuideDisplayPhase::Drawdown:
       step = total;
       label = "LET DRAIN";
+      snprintf(frame.footer, sizeof(frame.footer), "[] Finish");
       break;
     case DrsGuideDisplayPhase::Finished:
       step = 0;
-      label = "BREW COMPLETE";
+      label = drsStoppedEarly() ? "BREW STOPPED" : "BREW COMPLETE";
+      snprintf(frame.footer, sizeof(frame.footer), "O+[] Menu");
+      snprintf(frame.step, sizeof(frame.step), "%s", drsStoppedEarly() ? "[] Done" : "[] Dose");
       snprintf(frame.detail, sizeof(frame.detail), "Ratio 1:%.*f", i_decimal_precision, drsBrewResult.ratio);
       break;
     case DrsGuideDisplayPhase::None:
       break;
   }
 
+  if (guide.phase == DrsGuideDisplayPhase::Pour || guide.phase == DrsGuideDisplayPhase::Wait) {
+    drsNextAction(frame, guide);
+  }
   if (label && label != frame.cue) snprintf(frame.cue, sizeof(frame.cue), "%s", label);
   char grams[12];
   formatFloatSafe(grams, sizeof(grams), shownWeight, i_decimal_precision);
@@ -170,11 +195,14 @@ static inline void drawDrsRecipeOled(const DrsRecipeOledFrame &frame) {
     const int trackWidth = drsOledContentWidth() - u8g2.getStrWidth("18/18") - 5;
     const int rounded = (uint32_t(frame.progressDg) * trackWidth + frame.progressGoalDg / 2) / frame.progressGoalDg;
     const int fill = rounded < trackWidth ? rounded : trackWidth - 1;
-    u8g2.drawBox(left, 57, trackWidth, 1);
-    if (fill) u8g2.drawBox(left, 55, fill, 5);
-    u8g2.drawBox(left + trackWidth - 1, 55, 1, 5);
+    const int y = *frame.footer ? 49 : 57;
+    u8g2.drawBox(left, y, trackWidth, 1);
+    if (fill) u8g2.drawBox(left, y - 1, fill, 3);
+    u8g2.drawBox(left + trackWidth - 1, y - 1, 1, 3);
   }
-  if (*frame.step) u8g2.drawStr(right - u8g2.getStrWidth(frame.step), 61, frame.step);
+  const int stepX = right - u8g2.getStrWidth(frame.step);
+  if (*frame.footer) u8g2.drawStr(left, 61, frame.footer);
+  if (*frame.step && left + u8g2.getStrWidth(frame.footer) + 2 <= stepX) u8g2.drawStr(stepX, 61, frame.step);
   drawTare();
 }
 
@@ -317,7 +345,11 @@ static void drawDrsExtractionPage(unsigned long now) {
   }
   char weight[20], timer[8], left[20], right[20];
   const bool ghost = formatDrsGuideLines(left, right, now);
-  drawDrsHeader(now, drsBrewMode ? "ESPRESSO" : "POUR OVER");
+  char goal[16];
+  if (drsUi.localPour && !drsBrewMode && !ghost && stopWatch.isRunning()) {
+    snprintf(goal, sizeof(goal), "GOAL %.1fg", f_weight_dose * drsUi.pourRatio / 10.0f);
+    drawDrsHeader(now, goal);
+  } else drawDrsHeader(now, drsBrewMode ? "ESPRESSO" : "POUR OVER");
   drawDrsTarget();
   snprintf(weight, sizeof(weight), "%.*fg", i_decimal_precision, drsExtractionWeight);
   drawDrsTimerText(timer, sizeof(timer));

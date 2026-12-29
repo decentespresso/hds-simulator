@@ -58,7 +58,7 @@ def generateProduction(cache):
                         "void drawHeartBeat()", "void drawBattery(unsigned long now)", "void drawTare()",
                         "void drawShutdownFail()", "void chargingOLED(int perc, float voltage)"),
         "include/menu.h": ("void showWifiStatus()", "void showStatus()", "void showAbout()",
-                           "void showLogo()", "void drawMenuButtonIndicators()", "void showMenu()"),
+                           "void showLogo()", "void drawMenuButtonIndicators(int width)", "void showMenu()"),
         "include/fuel_gauge_menu.h": ("static uint8_t batInfoTotalPages()", "static void drawBatInfoPage(uint8_t page)"),
     }
     for name, signatures in functions.items():
@@ -74,9 +74,10 @@ def generateProduction(cache):
     for name in ("include/app_prompt_scroll.h", "include/energy_runtime_policy.h", "include/mdns_name.h",
                  "examples/hds-simulator/renderer/adapter.h", "examples/hds-simulator/renderer/renderer.cpp",
                  "examples/hds-simulator/renderer/sofronio.h", "examples/hds-simulator/renderer/drs_oled.inc",
-                 "examples/hds-simulator/renderer/drs_types.inc", "tools/build_hds_simulator.py"):
+                 "examples/hds-simulator/renderer/drs_types.inc", "examples/hds-simulator/renderer/drs_menu.inc",
+                 "tools/import-drs-oled.mjs", "tools/build_hds_simulator.py"):
         hashes[name] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-    return {"sourceCommit": commit, "sourceHashes": hashes, "productionFunctions": functions,
+    return {"sourceCommit": commit, "firmwareRelease": "v3.2.0", "sourceHashes": hashes, "productionFunctions": functions,
             "emscriptenVersion": EMSCRIPTEN_VERSION, "u8g2Version": U8G2_VERSION,
             "simulatorCorrections": SIMULATOR_CORRECTIONS}
 
@@ -124,12 +125,12 @@ def main():
     metadata = generateProduction(cache)
     dist = APP / "dist"
     dist.mkdir(parents=True, exist_ok=True)
-    includes = ["-I", str(ROOT / "include"), "-I", str(args.u8g2_dir),
-                "-I", str(args.arduino_json_dir), "-I", str(cache)]
+    includes = ["-I", str(ROOT / "include"), "-I", str(args.u8g2_dir.resolve()),
+                "-I", str(args.arduino_json_dir.resolve()), "-I", str(cache)]
     pathMaps = [f"-ffile-prefix-map={path.resolve()}={name}" for path, name in (
         (ROOT, "."), (args.u8g2_dir, "u8g2"), (args.arduino_json_dir, "arduino-json"),
         (cache, "generated"), (sdk, "emscripten"))]
-    sources = [str(path) for path in sorted(args.u8g2_dir.glob("*.c"))]
+    sources = [str(path) for path in sorted(args.u8g2_dir.resolve().glob("*.c"))]
     libraryHash = hashlib.sha256("".join(hashlib.sha256(Path(path).read_bytes()).hexdigest()
                                          for path in sources).encode()).hexdigest()
     libraryKey = hashlib.sha256((libraryHash + "portable-paths-v1").encode()).hexdigest()[:16]
@@ -158,7 +159,7 @@ def main():
                     str(renderer), str(nativeLibrary), "-o", str(executable)], cache, "native-renderer", env)
         nativeExecutable = str(executable)
     metadata["u8g2SourceHash"] = libraryHash
-    (dist / "renderer-meta.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    (dist / "renderer-meta.json").write_bytes((json.dumps(metadata, indent=2) + "\n").encode("utf-8"))
     print(json.dumps({"wasm": str(dist / "renderer.wasm"), "metadata": str(dist / "renderer-meta.json"),
                       "nativeExecutable": nativeExecutable, "cache": str(cache)}))
 

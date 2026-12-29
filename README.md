@@ -9,12 +9,16 @@ WebSocket API lets automation operate the same controls and read the state.
 - [Current simulator](https://decentespresso.github.io/hds-simulator/) follows `main`.
 - [Menu demo](https://decentespresso.github.io/hds-simulator/demo/) follows `odev/menu-demo`.
 
-Current retains the 3.1.17 menu. The demo models the 3.1.18-based
-[SofronioDRS build](https://github.com/decentespresso/openscale/commit/2b72104)
-with SofronioDRS and Grind by weight in the main menu and screen picker.
-The integrations are mutually exclusive. Plug selection and grinder settings
-are local simulations only. Enabling DRS lets the dashboard simulators start
-with the saved doses, espresso target and brew preset.
+Current retains the 3.1.17 menu. The demo models
+[OpenScale 3.2.0](https://github.com/decentespresso/openscale/releases/tag/v3.2.0).
+Choose **SofronioDRS** in the screen picker, then press Square on **Enable DRS**.
+Circle moves to the next item and Square selects it. The
+[Scale only demo](https://decentespresso.github.io/hds-simulator/demo/?drs=scale)
+starts with DRS enabled and saves its own settings.
+
+SofronioDRS and Grind by weight are mutually exclusive. Plug selection
+and grinder settings are local simulations only. The dashboard demos can
+use the doses, espresso target and recipe saved in the main menu demo.
 The demo shows compact `BH` and `CL` readings in
 `Info` > `Bat. Info` and offers `Icons`, `Side lines`, and `XOR corner icons`
 as alternate button feedback in Session.
@@ -26,9 +30,10 @@ not on GitHub Pages. There is no Bluetooth connection in either version.
 The demo also includes the [SofronioDRS WiFi dashboard](https://decentespresso.github.io/hds-simulator/demo/?drs=wifi)
 and [BLE dashboard](https://decentespresso.github.io/hds-simulator/demo/?drs=ble).
 Both start with simulated scale readings and include 51 pour-over guides
-and six espresso profiles. The dashboards share saved recipe sizes and
-sound preferences on this site. Open **Settings > Sound & brew cues**
-for step sounds and pour pace tones. Loading a recipe shows the dosing
+and six espresso profiles. The dashboards share saved recipe sizes, favorites
+and sound preferences on this site. Open **Settings > Sound & brew cues**
+for step sounds and pour pace tones. Practice shows the ideal weight and
+flow alongside the simulated pour. Loading a recipe shows the dosing
 screen; starting a brew drives the HDS OLED, graph and history from the same
 session. Circle tares when idle. Square starts or stops a simulated brew and
 closes a finished result. Only the OLED toggles zoom. These views share browser-local
@@ -103,22 +108,19 @@ Open `http://localhost:18916/`. Prebuilt renderer files are committed under
 
 ## Renderer Rebuild
 
-The renderer builds on standard V8.1 HDS firmware 3.1.16 and incorporates menu
-feedback and App Text scrolling from
-[`v3.1.17`](https://github.com/decentespresso/openscale/releases/tag/v3.1.17).
-The simulator already includes the charging-icon fix from that release. Renderer
-metadata records the reference source hashes and simulator-only changes. This
-repository is not a hardware-firmware release and does not simulate the ADC.
+The demo retains the V8.1 reference renderer and uses the 3.2.0 Setup
+layout and SofronioDRS menu and brew drawing functions. Renderer metadata
+records the release, source hashes and simulator-only changes. This repository
+does not simulate the ADC.
 
-The demo includes the drawing functions from OpenScale's SofronioDRS
-`main` patch. Refresh the checked-in snapshots with the plugin directory
-and its staged main filesystem. The web importer copies only browser code,
+Refresh the checked-in snapshots from an OpenScale `v3.2.0` checkout and
+its staged stock filesystem. The web importer copies only browser code,
 recipe media and notices; it excludes both real transports. The bridge
 and dashboard controller are simulator-only and are not installed on HDS.
 
 ```sh
-node tools/import-drs-web.mjs /path/to/plugins/hds-drs /path/to/custom-data
-node tools/import-drs-oled.mjs /path/to/plugins/hds-drs
+node tools/import-drs-web.mjs /path/to/openscale/plugins/hds-drs /path/to/stock-data
+node tools/import-drs-oled.mjs /path/to/openscale
 ```
 
 Only changing the native OLED renderer requires Python and an activated
@@ -138,7 +140,7 @@ firmware identity, menu rows and plugin settings at runtime.
 ## Verification
 
 ```sh
-node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
+node --test examples/hds-simulator/tests/state.test.mjs examples/hds-simulator/tests/scale.test.mjs examples/hds-simulator/tests/button-input.test.mjs examples/hds-simulator/tests/api-bridge.test.mjs examples/hds-simulator/tests/server-security.mjs
 node examples/hds-simulator/tests/api.mjs
 node examples/hds-simulator/tests/numeric-controls.mjs
 node examples/hds-simulator/tests/pages.mjs
@@ -150,7 +152,7 @@ require Playwright Firefox. Existing installations can be selected through
 The [developer README](examples/hds-simulator/README.md) lists additional
 native/WASM pixel and photo-framing checks.
 
-The reviewed build passed 289 Chromium/Firefox numeric checks, 125 API checks,
+The original downloadable build passed 289 Chromium/Firefox numeric checks, 125 API checks,
 860 native/WASM frames, 160 charging-icon comparisons, 22 unchanged menu/sample
 comparisons, and 28 photo-framing views. The Windows portable package was
 executed; Mac archive hashes, shell syntax and executable permissions were

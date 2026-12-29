@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRenderer } from '../src/renderer.mjs';
 import { createState, defaults, snapshot } from '../src/state.mjs';
-import { menuDefinitions, menuIds, menuRowsPerPage } from '../src/menus.mjs';
+import { menuIds, menuRows, menuRowsPerPage } from '../src/menus.mjs';
 
 const native = process.argv[2] || process.env.HDS_NATIVE_RENDERER;
 const baselinePath = process.argv[3] || process.env.HDS_BASELINE_RENDERER;
@@ -39,7 +39,9 @@ const profiles = [defaults, { ...defaults,
   ...Object.fromEntries(Object.entries(defaults).filter(([, value]) => typeof value === 'boolean').map(([key, value]) => [key, !value])),
   driftCompensation: 0.075, wakeOnWeight: 3,
 }];
-const menuCases = [...profiles.flatMap((settings, profile) => menuIds.flatMap(id => menuDefinitions[id].flatMap((_, selected) =>
+const setupMenus = menuIds.filter(id => id !== 'drs');
+const rowsFor = (id, settings) => menuRows({ screen: id, menu: { id }, settings });
+const menuCases = [...profiles.flatMap((settings, profile) => setupMenus.flatMap(id => rowsFor(id, settings).flatMap((_, selected) =>
   [true, false].flatMap(screenFlipped => heldCases.map(held => {
     const state = createState({ ...settings, screenFlipped });
     const frame = snapshot({ ...state, now: 2000, screen: id, menu: { id, selected } });
@@ -54,10 +56,10 @@ const menuCases = [...profiles.flatMap((settings, profile) => menuIds.flatMap(id
     snapshot: { ...base, ...frame, held } };
 })))];
 for (const fixture of menuCases.filter(fixture => fixture.snapshot.screen === 'power')) {
-  assert.equal(fixture.snapshot.menu.rows[3], `Weight Wake ${['o', '2', '3', '4'][fixture.snapshot.settings.wakeOnWeight]}`);
+  assert.equal(fixture.snapshot.menu.rows[3], `WakeOnWeight ${['o', '2', '3', '4'][fixture.snapshot.settings.wakeOnWeight]}`);
 }
 const syntheticCases = [
-  { rows: ['Back', 'Status', 'About', 'Weight Wake 4'], selected: 3 },
+  { rows: ['Back', 'Status', 'About', 'WakeOnWeight 4'], selected: 3 },
   ...[0, 36, 63].map(selected => ({ rows: Array.from({ length: 64 }, (_, index) => `Item ${index + 1}`), selected })),
 ].flatMap(menu => [true, false].flatMap(screenFlipped => heldCases.map(held => ({
   label: `synthetic${menu.rows.length} row${menu.selected} rotation${screenFlipped} held${JSON.stringify(held)}`,
@@ -144,6 +146,40 @@ const lineSample = baseline.render({ ...base, screen: 'main', menu: { rows: ['H'
 const lineBody = Uint8Array.from(lineSample, (value, index) => index % 128 >= 10 ? value : 0);
 const fontHeight = bounds(lineBody).height - bounds(textFrame('H')).height;
 assert.equal(fontHeight, 15, 'Rows retain the original FONT_S line height');
+const indicatorWidth = 8;
+function setupReference(frame) {
+  const { rows, selected } = frame.menu;
+  const first = selected - selected % 4;
+  const page = rows.slice(first, first + 4);
+  const labels = baseline.render({ ...base, screen: 'main', menu: { rows: page, selected: selected % 4 } });
+  const upright = labels.map((value, i) => i % 128 < 10 ? labels[i + 128] ?? 0 : value);
+  if (rows.length > 4) {
+    const counter = baseline.render({ ...base, screen: 'main', menu: { rows: rows.map(() => ''), selected } });
+    const wrap = /^(3x Tap Timer|Battery Protect)/.test(page[0]);
+    const shift = (wrap ? fontHeight * 128 : 0) - indicatorWidth - 1;
+    for (let i = 0; i < fontHeight * 128; i++) {
+      if (i % 128 >= 10 && counter[i]) {
+        assert.equal(upright[i + shift], 0, 'Page count must not collide with a label');
+        upright[i + shift] = 1;
+      }
+    }
+  }
+  return frame.settings.screenFlipped ? upright : upright.reverse();
+}
+
+function reference(frame) {
+  if (frame.feedback) return baseline.render({ ...frame, held: heldCases[0] });
+  return setupMenus.includes(frame.screen) ? setupReference(frame) : baseline.render(frame);
+}
+
+function firmwareReference(frame) {
+  const raw = reference(frame);
+  if (!setupMenus.includes(frame.screen) || frame.feedback?.text === 'Exit Menu') return raw;
+  return raw.map((value, index) => {
+    const x = frame.settings.screenFlipped ? index % 128 : 127 - index % 128;
+    return value ^ Number(frame.held.circle && x < indicatorWidth || frame.held.square && x >= 119 && x < 127);
+  });
+}
 const texts = [...new Set([...menuCases, ...syntheticCases].flatMap(fixture => fixture.snapshot.menu.rows))];
 for (const text of texts) {
   assert.notDeepEqual(textFrame(text), textFrame(`${text}|`), `Full menu label must leave room for a trailing glyph: ${text}`);
@@ -155,38 +191,35 @@ const glyphs = [
     pixels: crop(baseline.render({ ...base, held: { circle: false, square: true } }), 0, 0, 14, 16) },
 ];
 for (const glyph of glyphs) assert(glyph.pixels.some(Boolean), `Stable weighing provides the ${glyph.name} bitmap`);
+function sidebar(stable, label) {
+  const slots = Array.from({ length: 33 }, (_, i) => i + 16).filter(y => !crop(stable, 113, y, 15, 16).some(Boolean));
+  const square = slots.at(-1);
+  const circle = slots.includes(24) && square > 40 ? 24 : slots[0];
+  assert(circle + 16 < square, `Room for two complete sidebar icons: ${label}`);
+  return [{ ...glyphs[0], y: circle }, { ...glyphs[1], y: square }];
+}
 let checkedMenus = 0;
 for (const fixture of [...menuCases, ...syntheticCases]) {
   const frame = renderer.render({ ...fixture.snapshot, buttonFeedback: 'icons' });
   const upright = fixture.snapshot.settings.screenFlipped ? frame : frame.toReversed();
-  const stableFrame = baseline.render({ ...fixture.snapshot, held: heldCases[0] });
+  const stableFrame = reference({ ...fixture.snapshot, held: heldCases[0] });
   const stable = fixture.snapshot.settings.screenFlipped ? stableFrame : stableFrame.toReversed();
-  for (const glyph of glyphs) {
-    assert(!crop(stable, glyph.x, glyph.y, glyph.width, glyph.height).some(Boolean), `Full labels cannot overlap the ${glyph.name} sidebar region: ${fixture.label}`);
-  }
+  const icons = sidebar(stable, fixture.label);
   const expected = Uint8Array.from(stable, (value, index) => {
     const x = index % 128, y = Math.floor(index / 128);
-    return value || glyphs.some(glyph => fixture.snapshot.held[glyph.name] && x >= glyph.x && x < glyph.x + glyph.width &&
+    return value || icons.some(glyph => fixture.snapshot.held[glyph.name] && x >= glyph.x && x < glyph.x + glyph.width &&
       y >= glyph.y && y < glyph.y + glyph.height && glyph.pixels[(y - glyph.y) * glyph.width + x - glyph.x]) ? 1 : 0;
   });
   assert.deepEqual(crop(upright, 0, 0, 128, 16), crop(stable, 0, 0, 128, 16), `Top counter and first row retain the original FONT_S pixels: ${fixture.label}`);
   assert.deepEqual(crop(upright, 0, 48, 113, 16), crop(stable, 0, 48, 113, 16), `Fourth row keeps its complete label beside Square: ${fixture.label}`);
   assert.deepEqual(upright, expected, `Four original rows at baselines15/30/45/60 plus the exact stacked weighing bitmaps: ${fixture.label}`);
-  assert(!crop(upright, 113, 15, 15, 9).some(Boolean), `Counter-to-Circle gap stays blank: ${fixture.label}`);
-  assert(!crop(upright, 113, 39, 15, 9).some(Boolean), `Circle-to-Square gap stays blank: ${fixture.label}`);
-  const counterInk = bounds(Uint8Array.from(upright, (value, index) => index < 128 * 16 && index % 128 >= 113 ? value : 0));
-  const iconInk = Object.fromEntries(glyphs.map(glyph => [glyph.name, bounds(Uint8Array.from(upright, (value, index) => {
-    const x = index % 128, y = Math.floor(index / 128);
-    return x >= glyph.x && x < glyph.x + glyph.width && y >= glyph.y && y < glyph.y + glyph.height ? value : 0;
-  }))]));
-  if (counterInk && iconInk.circle && iconInk.square) {
-    assert.deepEqual([iconInk.circle.top - counterInk.top - counterInk.height,
-      iconInk.square.top - iconInk.circle.top - iconInk.circle.height], [9, 9], `Sidebar ink has equal nine-pixel gaps: ${fixture.label}`);
+  if (!crop(stable, 113, 15, 15, 49).some(Boolean)) {
+    assert.deepEqual(icons, glyphs, `Unobstructed sidebar keeps the original positions: ${fixture.label}`);
   }
   checkedMenus++;
 }
 for (const fixture of firmwareCases) {
-  assert.deepEqual(renderer.render(fixture.snapshot), baseline.render(fixture.snapshot), `Firmware mode must match Current 3.1.17: ${fixture.label}`);
+  assert.deepEqual(renderer.render(fixture.snapshot), firmwareReference(fixture.snapshot), `3.2.0 menu placement or unchanged stock frame: ${fixture.label}`);
 }
 const withoutFeedbackHighlights = frame => frame.feedback ? { ...frame, held: heldCases[0] } : frame;
 for (const { snapshot: frame, label } of unchangedCases) {
@@ -196,7 +229,7 @@ let lineTextInverted = 0;
 for (const fixture of cornerLineCases) {
   const actual = renderer.render(fixture.snapshot);
   const upright = fixture.snapshot.settings.screenFlipped ? actual : actual.toReversed();
-  const stableFrame = baseline.render({ ...fixture.snapshot, held: heldCases[0] });
+  const stableFrame = reference({ ...fixture.snapshot, held: heldCases[0] });
   const stable = fixture.snapshot.settings.screenFlipped ? stableFrame : stableFrame.toReversed();
   const lineAt = index => fixture.snapshot.held.circle && index % 128 < 12 ||
     fixture.snapshot.held.square && index % 128 >= 115 && index % 128 < 127;
@@ -219,7 +252,7 @@ for (const fixture of xorMenuCases) {
   const actual = renderer.render(fixture.snapshot);
   const flipped = fixture.snapshot.settings.screenFlipped;
   const upright = flipped ? actual : actual.toReversed();
-  const stableFrame = baseline.render({ ...fixture.snapshot, held: heldCases[0] });
+  const stableFrame = reference({ ...fixture.snapshot, held: heldCases[0] });
   const stable = flipped ? stableFrame : stableFrame.toReversed();
   const corners = glyphs.map(glyph => ({ ...glyph, y: 0,
     x: glyph.name === 'circle' ? flipped ? 113 : 0 : flipped ? 0 : 114,
@@ -245,7 +278,7 @@ for (const fixture of xorUnchangedCases) {
 }
 let opaqueWeighingFrames = 0;
 for (const fixture of restorationCases.filter(fixture => fixture.primeSnapshot)) {
-  const stableFrame = baseline.render({ ...fixture.snapshot, held: fixture.kind === 'weighing' ? fixture.snapshot.held : heldCases[0] });
+  const stableFrame = reference({ ...fixture.snapshot, held: fixture.kind === 'weighing' ? fixture.snapshot.held : heldCases[0] });
   const stable = fixture.snapshot.settings.screenFlipped ? stableFrame : stableFrame.toReversed();
   if (fixture.kind === 'weighing') {
     const unheldFrame = baseline.render({ ...fixture.snapshot, held: heldCases[0] });
@@ -271,4 +304,4 @@ for (const fixture of invalidCases.filter(fixture => fixture.primeMode)) {
   renderer.render({ ...fixture.snapshot, buttonFeedback: fixture.primeMode });
   assert.deepEqual(renderer.render(fixture.snapshot), renderer.render({ ...fixture.snapshot, buttonFeedback: 'firmware' }), `Invalid native feedback modes restore firmware after ${fixture.primeMode}: ${fixture.label}`);
 }
-console.log(`Menu layout passed: ${firmwareCases.length} Current 3.1.17 matches; ${checkedMenus} sidebar-icon menu frames; ${cornerLineCases.length + lineReleaseCases.length + suppressedLineCases.length} line-mode/release frames; ${xorMenuCases.length + xorUnchangedCases.length} XOR frames; ${cases.length} native/WASM comparisons`);
+console.log(`Menu layout passed: ${firmwareCases.length} reference frames; ${checkedMenus} sidebar-icon menu frames; ${cornerLineCases.length + lineReleaseCases.length + suppressedLineCases.length} line-mode/release frames; ${xorMenuCases.length + xorUnchangedCases.length} XOR frames; ${cases.length} native/WASM comparisons`);

@@ -4,8 +4,8 @@ A browser simulator for the standard V8.1 HDS. It runs the firmware's U8g2
 drawing functions, fonts and icons in WebAssembly, with a separate deterministic
 model for buttons, settings and time. It is not an electrical-hardware emulator.
 
-The default `Firmware` mode follows 3.1.17: while held, Circle and Square invert
-12-pixel strips at the left and right edges of menu rows and action feedback.
+The default `Firmware` mode follows OpenScale 3.2.0: while held, Circle and
+Square invert eight-pixel strips at the menu edges, matching the pointer width.
 Weighing keeps its original corner icons, and information pages have no strips.
 
 The demo's `Button feedback` selector also offers `Icons` (right-side menu
@@ -19,12 +19,14 @@ firmware's battery buckets, blink timing and bitmap assets wherever a charging
 icon is drawn. Existing sample icons and menus without charging icons remain
 unchanged. The renderer metadata records the correction.
 
-## SofronioDRS Standalone Preview
+## SofronioDRS
 
-Open `?drs=scale` to brew without a dashboard. This simulator-only
-mode uses separate saved settings and defaults to `XOR side strips`. Each held
-button inverts a full-height 12-pixel strip on its side of the OLED, including
-the text underneath, on menus, recipe previews and brew screens.
+In the main demo choose **SofronioDRS > Enable DRS**. The fifth quick-menu
+row is **Back** from Setup and **Exit** from weighing. Setup uses four rows
+of Helvetica 10; the DRS menus use the firmware's 6x10 font for up to five rows.
+Open `?drs=scale` to start with DRS enabled and separate saved settings.
+Open `?drs=wifi` or `?drs=ble` to try the respective dashboard with simulated
+readings. Neither connects to a real scale.
 
 In the quick menu, tap Circle to advance or hold it to go back one item. Tap
 Square to select or hold it to go back a level. Hold both for 500 ms to open
@@ -111,8 +113,11 @@ timer, feedback and scrolling use this same clock.
 Circle tares and Square cycles the timer in weighing mode, subject to the
 firmware's BLE-button rules. In menus, Circle release advances and a 900 ms hold
 moves backward. Square enters or activates; its hold returns to Main or exits.
-With USB present, holding both buttons for 500 ms opens Main. Setup boot models
-holding both through startup. Screen selection supplies direct scene shortcuts.
+With USB present and no integration active, holding both buttons for 500 ms
+opens Main. With DRS active this opens its quick menu instead. In USB standby,
+press the second button within one second of the first and hold both for
+500 ms to open Main. Setup boot models holding both through startup.
+Screen selection supplies direct scene shortcuts.
 
 Applied weight and tare offset are independent. Pouring changes applied weight
 at the configured grams per second, initially 3 g/s. Displayed net weight follows
@@ -155,9 +160,9 @@ charging wake: BLE advertising, no WiFi connection.
 The boot logo lasts one simulated second; physical startup time varies.
 
 Calibration, WiFi Update and Custom Build retain their menu rows but do not
-perform hardware workflows. Their status is reported outside the OLED. No
-optional plugin profiles, real BLE, editor, SVG/GIF export or built-in recording
-are included. Clean view hides controls for external screen recording; Escape
+perform hardware workflows. Their status is reported outside the OLED.
+Real BLE, SVG/GIF export and built-in recording are not included.
+Clean view hides controls for external screen recording; Escape
 restores them.
 
 ## Verification

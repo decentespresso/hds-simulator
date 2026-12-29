@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createRenderer } from '../src/renderer.mjs';
+import { advance, createState, dispatch, snapshot } from '../src/state.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const metadata = JSON.parse(await readFile(new URL('../dist/renderer-meta.json', import.meta.url), 'utf8'));
+assert.equal(metadata.firmwareRelease, 'v3.2.0');
 const native = process.argv[2] ?? process.env.HDS_NATIVE_RENDERER;
 assert.ok(native, 'Build with --native, then pass its nativeExecutable as an argument or set HDS_NATIVE_RENDERER');
 assert.equal(metadata.nativeExecutable, undefined);
@@ -40,6 +42,34 @@ const add = (snapshot) => {
     fixtures.push({ ...base, ...snapshot, settings: { ...base.settings, ...snapshot.settings, screenFlipped } });
   }
 };
+function checkGuide(name, frame, expected) {
+  const upright = renderer.render(frame).reverse();
+  assert.equal(createHash('sha256').update(upright).digest('hex'), expected, `3.2.0 guide: ${name}.png`);
+  add(frame);
+}
+const booted = advance(createState(), 1000);
+const direct = { ...booted, icons: { ...booted.icons, bleEnabled: false },
+  settings: { ...booted.settings, integration: 'drs', targetEnabled: true } };
+checkGuide('setup', snapshot({ ...booted, screen: 'main', menu: { id: 'main', selected: 3 } }),
+  '0d9a7d934dbb5f47ecf48af36a472b3216fca60bcaa8e80d752c305eafa07a21');
+checkGuide('enable', snapshot(dispatch(booted, { type: 'jump', screen: 'drs' })),
+  '1d9f0ec6637fbb88485bcd6bd73631f1482bdeac4cd509f3dace61dca600ec90');
+const panelState = panel => ({ ...direct, screen: 'drs', menu: { id: 'drs', panel, selected: 0, index: 0 } });
+for (const [panel, expected] of Object.entries({
+  quick: '902f4a86fc4845e099bdb15f4fd325dd2cb7dde536d08711ce00b11fdcec2d64',
+  settings: '8cdb4300704a592da3188247a7799d0c6758905a7d4be35a36f1d5a84a51d98d',
+  espresso: '275f534c7ed1aca5a93de24986d6a3b5521a04166b3245c7a68dc6a3d8fcf211',
+  preview: '7e02ede7d5183183597ce9087ba6d0dd37bd8464f9e3776287784f3f6275e28b',
+})) checkGuide(panel, snapshot(panelState(panel === 'preview' ? 'recipes' : panel)), expected);
+const square = state => dispatch(dispatch(state, { type: 'buttonDown', name: 'square' }), { type: 'buttonUp', name: 'square' });
+const dose = dispatch(square(panelState('recipes')), { type: 'setWeight', value: 15 });
+checkGuide('dose', snapshot(dose), 'd61aa5ff2f23aa114e9868eb0e93b1da4031a9d6fe45ad273d6fb3891a378cc1');
+const pour = dispatch(advance(square(dose), 750), { type: 'followRecipe' });
+checkGuide('bloom', snapshot(advance(pour, 6000)), '6bd868f0ebc1516d5aa525aba852e7bdb53c4862bd566c4cce7dcc05def18928');
+checkGuide('pour', snapshot(advance(pour, 54000)), 'f5e7524af3320a484b4593345d73b367fadbb8effcf82b7b7f7d6447dc67354c');
+checkGuide('goal', { ...snapshot(direct), weight: 36, timerMs: 30000, timerRunning: true,
+  drs: { mode: 1, extraction: true, dose: 18, target: 36, first_drop_ms: 5000, flow: 1.2 } },
+  '185a2c47678ec25ae21dab6313f6fae5f9e8c8aa19ef559e2e6d35fc5998c1e2');
 for (const screen of ['boot', 'setup', 'weighing', 'main', 'scale', 'connections', 'display',
   'power', 'info', 'status', 'about', 'wifiStatus', 'batteryInfo', 'logo', 'logoSample', 'charging', 'off']) {
   add({ screen });
@@ -101,9 +131,10 @@ for (const [weight, fraction] of [[199.9, 0], [200, 0], [212, 0.24], [225, 0.5]]
   add(pour);
   const frame = renderer.render({ ...base, ...pour });
   const row = y => frame.subarray(y * 128 + 4, y * 128 + 94);
-  const width = row(57).indexOf(0);
+  const width = row(49).indexOf(0);
   assert.ok(width >= 80, 'Missing pour track');
-  assert.equal(row(55).indexOf(0), Math.round(fraction * width), 'Progress within the 200-250 g pour');
+  assert.equal(row(48).indexOf(0), Math.round(fraction * width), 'Progress within the 200-250 g pour');
+  assert.ok(row(59).some(Boolean), 'The final pour previews Let drain under the progress track');
 }
 for (const batteryPercent of [0, 90, 100]) {
   add({ screen: 'batteryInfo', icons: { ...base.icons, batteryPercent }, info: { ...base.info, batteryHealth: 94 } });

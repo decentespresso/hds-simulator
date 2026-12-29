@@ -23,8 +23,9 @@ program's GPL license does not grant unrelated reuse rights for that image.
 
 ## SofronioDRS Demo
 
-The dashboard and OLED drawing code come from the OpenScale hds-drs
-plugin (GPLv3), derived from SofronioDRS. Recipe details include brewing
+The demo menu layout, dashboard and OLED drawing code come from
+[OpenScale v3.2.0](https://github.com/decentespresso/openscale/tree/v3.2.0)
+(GPLv3), including its built-in SofronioDRS integration. Recipe details include brewing
 sources and adaptation notes. The BLE view includes the plugin's three
 preset covers and its recipe collection. The [Spiral 350 image](https://pxhere.com/en/photo/1488461)
 by rawpixel.com was marked [CC0](https://pxhere.com/en/license).

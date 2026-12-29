@@ -62,6 +62,7 @@ export function scaleReadout(state) {
   const result = scale.result;
   const start = scale.phase === 'taring' ? 1 : scale.phase === 'waiting' ? settings.espresso ? 3 : 2 : 0;
   const frame = { extraction: !!(scale.busy || result), dose: dose(settings), mode: Number(settings.espresso),
+    localPour: !recipe && !settings.espresso && state.timerRunning,
     start, target: target(settings), flow: scale.flow || 0, result, first_drop_ms: scale.firstDrop };
   if (!recipe) return frame;
   const setup = { ...frame, count: recipe.steps.length, doseDg: recipe.dose_dg, name: recipe.name };
@@ -73,10 +74,10 @@ export function scaleReadout(state) {
   const point = guideAt(recipe, timerMs);
   const action = recipe.steps[point.step - 1];
   const cueAt = action ? now - (action.seconds * 1000 - point.remaining) : now;
-  const reached = point.guide === 4 && net(state) >= point.target;
+  const reached = point.guide === 4 && scale.reachedStep === point.step;
   return { ...setup, guide: point.guide, step: point.step, remaining: point.remaining, targetDg: point.targetDg,
     previousTargetDg: point.previousTargetDg, cueAt, cue: reached ? '' : point.cue, pace: reached ? -1 : point.pace,
-    reached, next: nextCue(recipe,point) };
+    reached, next: nextCue(recipe,point), nextStep: recipe.steps[point.step] };
 }
 
 export function followRecipe(state) {
@@ -85,32 +86,77 @@ export function followRecipe(state) {
     scale: { ...state.scale, phase: 'brewing', following: true, lastWeight: 0 } };
 }
 
+const sampleMs = 100;
+const pourConfirmMs = 400;
+const stableWeightG = 0.2;
+
+export function nextSampleAt(state) {
+  const { scale, settings, now } = state;
+  if (!scale.busy || scale.following) return Infinity;
+  if (now < scale.readyAt) return scale.readyAt;
+  if (!state.pouring && !state.timerRunning && !scale.startSignal) return Infinity;
+  if (!state.pouring && state.timerRunning && !settings.espresso && scale.stableWeight === net(state)) return Infinity;
+  if (scale.liftedAt != null && state.menu.panel === 'abort') return Infinity;
+  return scale.sampleAt + sampleMs;
+}
+
+function measuredFlow(scale, now, weight) {
+  const samples = (scale.samples || []).filter(p => p.at >= now - 700 && p.at < now);
+  samples.push({ at:now, weight });
+  if (now - samples[0].at < 200) return { samples, flow:0 };
+  let x = 0, y = 0, xx = 0, xy = 0;
+  for (const point of samples) {
+    const time = point.at - now;
+    x += time;
+    y += point.weight;
+    xx += time * time;
+    xy += time * point.weight;
+  }
+  const count = samples.length;
+  return { samples, flow:Math.max(0,1000 * (count * xy - x * y) / (count * xx - x * x)) };
+}
+
 export function updateBrew(before, state) {
   if (!state.scale?.busy) return state;
   const { now, settings } = state;
   let scale = state.scale;
   if (now < scale.readyAt) return state;
+  const recipe = activeRecipe(settings);
+  const changed = before.now === now && before.grossWeight !== state.grossWeight;
+  if (!scale.following && !changed && now < scale.sampleAt + sampleMs) return state;
+  scale = { ...scale, sampleAt:now };
   if (!state.timerRunning) {
     const minimum = settings.espresso ? 0.5 : 1;
-    if (net(state) < minimum) return { ...state, scale: { ...scale, phase: 'waiting' } };
-    const crossedAt = state.pouring && state.pourRate > 0
-      ? before.now + Math.max(0, minimum - net(before)) * 1000 / state.pourRate : now;
-    const began = Math.max(scale.readyAt, crossedAt);
-    scale = { ...scale, phase: 'brewing', firstDrop: settings.espresso ? began - scale.readyAt : null };
-    state = { ...state, timerRunning: true, timerMs: now - began };
+    const signal = scale.startSignal;
+    const weight = net(state);
+    if (weight < minimum || weight > 1500 || !settings.espresso && signal && signal.peak - weight > stableWeightG) {
+      return { ...state, scale: { ...scale, phase:'waiting', startSignal:null, samples:[] } };
+    }
+    if (!signal || now - signal.since < (settings.espresso ? sampleMs : pourConfirmMs)) {
+      const startSignal = { since: signal?.since ?? now, peak: Math.max(signal?.peak ?? 0,weight) };
+      return { ...state, scale: { ...scale, phase:'waiting', startSignal, samples:measuredFlow(scale,now,weight).samples } };
+    }
+    scale = { ...scale, phase:'brewing', startSignal:null, firstDrop:settings.espresso ? now - scale.readyAt : null };
+    state = { ...state, timerRunning:true, timerMs:0 };
   }
-  let flow = state.pouring ? state.pourRate : 0;
-  if (scale.following) {
-    const point = simulatedPour(activeRecipe(settings), state.timerMs / 1000);
-    flow = point.flow;
-    state = { ...state, grossWeight: state.tareOffset + point.weight };
-  }
+  const point = recipe && simulatedPour(recipe, state.timerMs / 1000);
+  if (scale.following) state = { ...state, grossWeight:state.tareOffset + point.weight };
   const weight = net(state);
   const confirming = state.menu.panel === 'abort';
-  if (scale.lastWeight - weight >= (settings.espresso ? 15 : 50)) {
-    return confirming ? state : finish(state, scale.lastWeight);
+  const lifted = settings.espresso ? scale.lastWeight - weight >= 15 || weight <= -5 : scale.stableWeight - weight >= 50;
+  if (!scale.following && lifted) {
+    if (!confirming && (!recipe || now > scale.liftedAt)) return finish(state, scale.lastWeight);
+    return { ...state, scale:{ ...scale, liftedAt:scale.liftedAt ?? now, flow:0, samples:[] } };
   }
-  const stillSince = flow || weight !== scale.lastWeight ? now : scale.stillSince;
-  if (!confirming && settings.espresso && state.timerMs >= 7000 && now - stillSince >= 1000) return finish(state);
-  return { ...state, scale: { ...scale, flow, peak: Math.max(scale.peak,flow), lastWeight: weight, stillSince } };
+  const { flow, samples } = scale.following ? point : measuredFlow(scale,now,weight);
+  if (point?.guide === 4 && Math.round(weight * 10) >= Math.round(point.target * 10)) scale.reachedStep = point.step;
+  const moving = Math.abs(weight - scale.stillWeight) > stableWeightG || settings.espresso && flow >= 0.05;
+  if (moving || scale.stillSince == null) {
+    scale.stillSince = now;
+    scale.stillWeight = weight;
+  } else if (now - scale.stillSince >= 1000) {
+    scale.stableWeight = scale.stillWeight;
+    if (!confirming && settings.espresso && state.timerMs >= 7000) return finish(state);
+  }
+  return { ...state, scale: { ...scale, flow, samples, peak: Math.max(scale.peak,flow), lastWeight: weight, liftedAt:undefined } };
 }

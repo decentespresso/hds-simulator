@@ -20,7 +20,7 @@ function updateOled(f) {
   const setup = recipe && !live && !selected && !extraction;
   const guide = setup ? 1 : extraction ? f.guide : 0;
   const step = guide === 4 || guide === 5 ? f.step : 0;
-  const reached = guide === 4 && f.target && f.weight >= f.target;
+  const reached = guide === 4 && (current?.reachedStep === step || f.target && f.weight >= f.target);
   const cue = reached ? '' : recipe?.steps[step-1]?.cue || '';
   const key = [f.id,step,cue].join(':');
   if (key !== cueKey) {
@@ -29,6 +29,7 @@ function updateOled(f) {
   }
   const drs = {
     ...f, extraction, guide, step, cue, cueAt, reached:!!reached,
+    name:recipe?.name, nextStep:recipe?.steps[step],
     tareUntil:f.now + Math.max(0, Math.round(tareUntil - performance.now())),
     mode: !extraction && !recipe ? Number(mode === 'Espresso') : f.mode,
     dose:f.dose_g, count:recipe?.steps.length, doseDg:recipe?.dose_dg,
@@ -36,6 +37,7 @@ function updateOled(f) {
     previousTargetDg:recipe?.steps.slice(0,step).filter(s => s.target_dg).at(-2)?.target_dg ?? 0,
     start:f.phase === 1 ? 3 : 0, ghost:demoConfig?.ghost
   };
+  if (guide === 7 && f.result) drs.result = {...f.result, stoppedEarly:f.step !== 0};
   if (!extraction) Object.assign(drs, {result:null,weight:0,seconds:0,flow:0,mode:recipe ? 0 : drs.mode,
     dose:drs.mode ? f.espresso : f.pour});
   window.frameElement?.dispatchEvent(new CustomEvent('drs-frame',{detail:drs}));
@@ -81,7 +83,8 @@ function startSimulator() {
       client.send(6,[mode,dose & 255,dose >> 8]);
     }
     client.send(7,[Number(settings.targetEnabled),settings.ratio]);
-    if (settings.brew) transport.send(10,{version:2,mode:'recipe',recipe:drsRecipeForScale(presets[settings.brew-1])});
+    const preset = !settings.espresso && scaleGuides.filter(Boolean)[settings.recipe - 1];
+    if (preset) transport.send(10,{version:2,mode:'recipe',recipe:drsRecipeForScale(preset)});
   }
 }
 

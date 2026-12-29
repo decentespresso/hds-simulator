@@ -1,4 +1,4 @@
-import { integrationRows } from "./integrations.mjs";
+import { grinderRows } from "./integrations.mjs";
 import { scaleRows } from "./scale-menu.mjs";
 
 export const menuIds = Object.freeze(["main", "scale", "connections", "drs", "display", "power", "grinder", "info"]);
@@ -45,6 +45,7 @@ export const menuDefinitions = Object.freeze({
     toggle("autoSleep", "Auto Sleep", "autoSleep"),
     toggle("quickBoot", "Quick Boot", "quickBoot"),
     Object.freeze({ id: "wakeOnWeight", kind: "wakeOnWeight" }),
+    toggle("batteryProtect", "Battery Protect", "batteryProtect"),
   ]),
   info: Object.freeze([back, page("status", "Status"), page("about", "About"), page("batteryInfo", "Bat. Info")]),
 });
@@ -59,13 +60,13 @@ export function driftLabel(value) {
 
 export function menuRows(state) {
   const id = isMenu(state.screen) ? state.screen : state.menu.id;
-  if (state.scale && id === "drs") return scaleRows(state);
-  if (id === "drs" || id === "grinder") return integrationRows(state);
+  if (id === "drs") return scaleRows(state);
+  if (id === "grinder") return grinderRows(state);
   return menuDefinitions[id].map((item) => {
     if (item.kind === "toggle") return `${item.title} ${state.settings[item.setting] ? "x" : "o"}`;
     if (item.kind === "drift") return `Drift: ${driftLabel(state.settings.driftCompensation)}`;
     if (item.kind === "timeOnTop") return `Top: ${state.settings.timeOnTop ? "Time" : "Weight"}`;
-    if (item.kind === "wakeOnWeight") return `Weight Wake ${["o", "2", "3", "4"][state.settings.wakeOnWeight]}`;
+    if (item.kind === "wakeOnWeight") return `WakeOnWeight ${["o", "2", "3", "4"][state.settings.wakeOnWeight]}`;
     return item.title;
   });
 }
@@ -84,7 +85,11 @@ export function navigateMenu(state, direction) {
     lastActivityAt: state.now };
 }
 
+export function mainMenuFor(id) {
+  return { id: "main", selected: menuDefinitions.main.findIndex((row) => row.id === id) };
+}
+
 export function backToMain(state) {
-  return { ...state, screen: "main", menu: { id: "main", selected: menuDefinitions.main.findIndex((row) => row.id === state.menu.id) },
+  return { ...state, screen: "main", menu: mainMenuFor(state.menu.id),
     feedback: null, lastActivityAt: state.now };
 }

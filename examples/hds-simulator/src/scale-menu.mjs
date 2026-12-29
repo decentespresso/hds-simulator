@@ -43,7 +43,7 @@ export function scaleRows({ settings: s, menu: m }) {
     case 'adjust': {
       const delta = decimal(adjustments[m.field][2] * m.multiplier) + (isDose(m.field) ? 'g' : '');
       const value = isDose(m.field) ? decimal(m.draft) + 'g' : ratio(m.draft);
-      return ['Save  ' + value, '+ ' + delta, '- ' + delta, 'Step  x' + m.multiplier, 'Back'];
+      return ['Save  ' + value, '+  ' + delta, '-  ' + delta, 'Step  x' + m.multiplier, 'Back'];
     }
     case 'abort': return ['Keep brewing', 'Discard brew'];
     default: return ['Recipes', 'Pour over', 'Espresso', 'Settings', m.parent ? 'Back' : 'Exit'];

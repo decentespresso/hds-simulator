@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createState, dispatch, advance, snapshot, readSettings, saveSettings } from '../src/state.mjs';
 import { createRenderer } from '../src/renderer.mjs';
-import { scaleRenderer } from '../src/scale-oled.mjs';
 
 function device(settings) {
   let state = advance(createState(settings, true),1000);
@@ -174,9 +173,11 @@ test('removing the brewer at drawdown remembers the recipe even when leaving res
   d.square();
   d.tick(1000);
   d.send('setWeight',{value:160});
-  d.tick(125000);
+  d.tick(125500);
   d.send('setWeight',{value:320});
+  d.tick(1100);
   d.send('setWeight',{value:0});
+  d.tick(100);
   assert.equal(d.read().drs.result.weight_g,320);
   d.both();
   assert.equal(d.read().menu.panel,'quick');
@@ -437,7 +438,9 @@ test('dose drafts can be cancelled or saved; espresso targets and first drop use
   d.tick(2000);
   assert.equal(d.read().drs.start,3);
   d.send('setWeight',{value:1});
-  assert.equal(d.read().drs.first_drop_ms,1500);
+  assert.equal(d.read().timerRunning,false);
+  d.tick(100);
+  assert.equal(d.read().drs.first_drop_ms,1600);
   d.tick(7200);
   assert.equal(d.read().drs.result.weight_g,1);
   assert.equal(reload(d).read().drs.mode,1);
@@ -461,6 +464,7 @@ test('free pour uses its saved dose and ratio, starts only on water, and finishe
   d.send('setWeight',{value:1});
   d.tick(60000);
   d.send('setWeight',{value:248});
+  d.tick(1100);
   d.down('square');
   d.send('setWeight',{value:0});
   d.up('square');
@@ -492,10 +496,56 @@ test('DRS can be disabled and re-enabled without losing the HDS parent or inheri
   assert.equal(d.read().menu.selected,3);
 });
 
+test('a brief positive spike or a falling reading does not start free pouring or a guided pour', () => {
+  for (const d of [device({startup:'pour'}),selectRecipe(device(),0)]) {
+    d.square();
+    d.tick(800);
+    for (const value of [-4,1.3,1,-1,2]) {
+      d.send('setWeight',{value});
+      d.tick(200);
+      assert.equal(d.read().timerRunning,false);
+    }
+    d.send('setWeight',{value:3});
+    d.tick(200);
+    assert.equal(d.read().timerRunning,true);
+    assert.equal(d.read().timerMs,0);
+    assert.ok(d.read().drs.flow > 0);
+    d.send('setWeight',{value:50});
+    d.tick(100);
+    d.send('setWeight',{value:49.5});
+    if (d.read().drs.name) assert.equal(d.read().drs.reached,true);
+    d.tick(1000);
+    assert.equal(d.read().drs.flow,0);
+    assert.equal(d.read().timerRunning,true);
+  }
+});
+
+test('USB standby permits staggered either-button setup while DRS is active, not a second quick menu', () => {
+  for (const first of ['circle','square']) {
+    const d = device({startup:'pour'});
+    d.circle();
+    d.circle();
+    d.tick(1000);
+    assert.equal(d.read().screen,'charging');
+    const second = first === 'circle' ? 'square' : 'circle';
+    d.down(first);
+    d.tick(950);
+    d.down(second);
+    d.tick(500);
+    d.up(second);
+    d.up(first);
+    assert.equal(d.read().screen,'main');
+    assert.equal(d.read().menu.selected,0);
+    assert.equal(d.read().settings.integration,'drs');
+    choose(d,'SofronioDRS');
+    assert.equal(d.read().menu.rows.at(-1),'Back');
+  }
+});
+
 test('standalone buttons invert the full HDS menu strips on menus, previews, dosing, brewing and results', async () => {
   const wasmBinary = await readFile(new URL('../dist/renderer.wasm',import.meta.url));
   const renderer = await createRenderer({wasmBinary});
-  const render = scaleRenderer(renderer);
+  const render = renderer.render;
   for (const screenFlipped of [false,true]) {
     const d = device({screenFlipped});
     const check = () => {
@@ -504,7 +554,7 @@ test('standalone buttons invert the full HDS menu strips on menus, previews, dos
       assert.ok(original.some(Boolean));
       for (const held of [{circle:true},{square:true},{circle:true,square:true}]) {
         const mask = renderer.render({ screen:'drs', buttonFeedback:'firmware', held, settings:{screenFlipped}, menu:{rows:[]} });
-        assert.equal(mask.filter(Boolean).length,12 * 64 * (held.circle && held.square ? 2 : 1));
+        assert.equal(mask.filter(Boolean).length,8 * 64 * (held.circle && held.square ? 2 : 1));
         const pressed = render({...current,held});
         assert.equal(pressed.findIndex((v,i)=>v !== (original[i] ^ mask[i])), -1, 'Only the HDS side strips change');
         assert.equal(render(current).findIndex((v,i)=>v !== original[i]), -1, 'Release restores the original pixels');
